@@ -25,7 +25,7 @@ The tokenizer design remains:
 From this folder:
 
 ```bash
-python scripts/build_data.py --out public/data
+python scripts/build_data.py --out public/data --optimizer adaptive_minimax
 python scripts/compare_tokenizers.py
 python -m http.server 5173 --directory public
 ```
@@ -44,6 +44,22 @@ The utility writes `public/data/tokenizer-comparison/comparison.json` and
 `public/data/tokenizer-comparison/comparison.csv`. Each language/tokenizer row includes full-page
 token count, fertility (`tokens / whitespace word units`), and explicit UNK reporting where the
 tokenizer supports an UNK token. Llama BOS/EOS post-processing is excluded from the page count.
+
+## Adaptive Optimizer
+
+The default `adaptive_minimax` strategy first applies shared BPE merges until English reaches
+`X <= 1.2`. It then stops scoring merges for English and repeatedly targets the currently
+highest-fertility language among Hindi, Telugu, and Kannada. This lets allocation move between
+Hindi and Telugu as their fertility changes. To train and compare the adaptive, legacy
+constrained-greedy, and quota-search baselines, add `--compare-baselines`; the eligible model
+with the lowest maximum fertility is selected.
+
+To rebuild from the checked-in cleaned pages without fetching Wikipedia again:
+
+```bash
+python scripts/build_data.py --out public/data --reuse-corpus-dir public/data/corpus
+python scripts/compare_tokenizers.py
+```
 
 Open:
 

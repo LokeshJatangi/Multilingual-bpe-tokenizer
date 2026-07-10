@@ -705,6 +705,262 @@ def train_objective_guided_bpe(
     return model, diagnostics
 
 
+def train_adaptive_minimax_bpe(
+    corpus_by_code: Dict[str, str],
+    vocab_size: int = DEFAULT_VOCAB_SIZE,
+    initial_units: str = INITIAL_UNITS,
+    english_max_x: float = 1.20,
+    english_rebuild_every: int = 12,
+    post_lock_rebuild_every: int = 1,
+) -> Tuple[BPEModel, Dict[str, object]]:
+    """Train BPE in two phases: satisfy English, then reduce the current worst Indian X."""
+    lang_codes = list(LANG_CODE_ORDER)
+    n_langs = len(lang_codes)
+    english_idx = LANG_INDEX_BY_CODE["en"]
+    word_unit_counts = {code: len(word_units(corpus_by_code[code])) for code in lang_codes}
+    word_counts_by_code = {
+        code: collections.Counter(word_units(corpus_by_code[code])) for code in lang_codes
+    }
+
+    symtab = IntSymbolTable()
+    vocab: List[str] = list(SPECIAL_TOKENS)
+    seen_vocab: set[str] = set(vocab)
+    all_unique_words = [word for code in lang_codes for word in word_counts_by_code[code]]
+    add_base_symbols_to_int_vocab(all_unique_words, symtab, vocab, seen_vocab, vocab_size, initial_units)
+
+    entries: List[Tuple[int, ...]] = []
+    freqs: List[int] = []
+    entry_lang_indices: List[int] = []
+    for code in lang_codes:
+        lang_idx = LANG_INDEX_BY_CODE[code]
+        for word, freq in word_counts_by_code[code].items():
+            entries.append(initial_symbol_ids_for_word(word, symtab, mode=initial_units))
+            freqs.append(int(freq))
+            entry_lang_indices.append(lang_idx)
+
+    current_tokens = {code: 0 for code in lang_codes}
+    for symbols, freq, lang_idx in zip(entries, freqs, entry_lang_indices):
+        current_tokens[lang_codes[lang_idx]] += len(symbols) * freq
+
+    def zero_counts() -> List[int]:
+        return [0 for _ in range(n_langs)]
+
+    pair_counts_by_lang: Dict[Tuple[int, int], List[int]] = collections.defaultdict(zero_counts)
+    pair_to_words: Dict[Tuple[int, int], set[int]] = collections.defaultdict(set)
+    word_pair_counts: List[Counter[Tuple[int, int]]] = []
+    for idx_entry, symbols in enumerate(entries):
+        pair_counts = pair_counter_ids(symbols)
+        word_pair_counts.append(pair_counts)
+        lang_idx = entry_lang_indices[idx_entry]
+        for pair, count in pair_counts.items():
+            pair_counts_by_lang[pair][lang_idx] += count * freqs[idx_entry]
+            pair_to_words[pair].add(idx_entry)
+
+    def x_by_code() -> Dict[str, float]:
+        return {
+            code: current_tokens[code] / word_unit_counts[code] if word_unit_counts[code] else 0.0
+            for code in lang_codes
+        }
+
+    def active_target(xs: Dict[str, float]) -> Tuple[str, str]:
+        if xs["en"] > english_max_x:
+            return "english_constraint", "en"
+        # English is deliberately absent from this phase. Ties are stable and the next
+        # merge can immediately switch the target after the current maximum is reduced.
+        target = max((code for code in lang_codes if code != "en"), key=lambda code: (xs[code], code))
+        return "minimax", target
+
+    def rebuild_heap(target_idx: int) -> List[Tuple[float, int, Tuple[int, int]]]:
+        heap: List[Tuple[float, int, Tuple[int, int]]] = []
+        denom = max(1, word_unit_counts[lang_codes[target_idx]])
+        for pair, counts in pair_counts_by_lang.items():
+            target_reduction = counts[target_idx]
+            if target_reduction <= 0:
+                continue
+            # English is not part of this score after lock; only the active worst language
+            # determines whether a merge is useful.
+            heap.append((-(target_reduction / denom), -sum(counts), pair))
+        heapq.heapify(heap)
+        return heap
+
+    merges: List[Tuple[str, str, str]] = []
+    used_merge_names = set(seen_vocab)
+    active_phase = ""
+    active_code = ""
+    heap: List[Tuple[float, int, Tuple[int, int]]] = []
+    steps_since_rebuild = 0
+    english_lock_merge: int | None = None
+    target_history: List[Dict[str, object]] = []
+    reduction_by_language = {code: 0 for code in lang_codes}
+    start_time = time.time()
+
+    while len(vocab) < vocab_size:
+        xs = x_by_code()
+        phase, target_code = active_target(xs)
+        if phase == "minimax" and english_lock_merge is None:
+            english_lock_merge = len(merges)
+        target_changed = phase != active_phase or target_code != active_code
+        if target_changed:
+            active_phase = phase
+            active_code = target_code
+            target_history.append(
+                {
+                    "merge_count": len(merges),
+                    "phase": phase,
+                    "target_language": LANG_NAME_BY_CODE[target_code],
+                    "x_by_language": {LANG_NAME_BY_CODE[c]: float(xs[c]) for c in lang_codes},
+                }
+            )
+            heap = []
+            steps_since_rebuild = 0
+
+        rebuild_every = english_rebuild_every if phase == "english_constraint" else post_lock_rebuild_every
+        if not heap or steps_since_rebuild >= rebuild_every:
+            heap = rebuild_heap(LANG_INDEX_BY_CODE[target_code])
+            steps_since_rebuild = 0
+            if not heap:
+                break
+
+        _, _, pair = heapq.heappop(heap)
+        counts_now = pair_counts_by_lang.get(pair)
+        if not counts_now or counts_now[LANG_INDEX_BY_CODE[target_code]] <= 0:
+            continue
+        affected = list(pair_to_words.get(pair, set()))
+        if not affected:
+            pair_counts_by_lang[pair] = zero_counts()
+            continue
+
+        merged_id, left, right, merged = make_merged_symbol_id(pair, symtab, used_merge_names)
+        vocab.append(merged)
+        seen_vocab.add(merged)
+        used_merge_names.add(merged)
+        merges.append((left, right, merged))
+
+        for idx_entry in affected:
+            if pair not in word_pair_counts[idx_entry]:
+                continue
+            old_symbols = entries[idx_entry]
+            old_len = len(old_symbols)
+            freq = freqs[idx_entry]
+            lang_idx = entry_lang_indices[idx_entry]
+            code = lang_codes[lang_idx]
+
+            for old_pair, count in word_pair_counts[idx_entry].items():
+                pair_counts_by_lang[old_pair][lang_idx] -= count * freq
+                pair_to_words[old_pair].discard(idx_entry)
+
+            new_symbols = merge_symbol_ids(old_symbols, pair, merged_id)
+            entries[idx_entry] = new_symbols
+            reduction = old_len - len(new_symbols)
+            if reduction > 0:
+                current_tokens[code] -= reduction * freq
+                reduction_by_language[code] += reduction * freq
+
+            new_pairs = pair_counter_ids(new_symbols)
+            word_pair_counts[idx_entry] = new_pairs
+            for new_pair, count in new_pairs.items():
+                pair_counts_by_lang[new_pair][lang_idx] += count * freq
+                pair_to_words[new_pair].add(idx_entry)
+        steps_since_rebuild += 1
+
+    unused_id = 0
+    while len(vocab) < vocab_size:
+        token = f"<unused_{unused_id:05d}>"
+        unused_id += 1
+        if token not in seen_vocab:
+            vocab.append(token)
+            seen_vocab.add(token)
+
+    final_x = x_by_code()
+    max_x, min_x, final_score = score_from_x(final_x)
+    model = BPEModel(specials=list(SPECIAL_TOKENS), vocab=vocab, merges=merges, initial_units=initial_units)
+    diagnostics = {
+        "strategy": "grapheme_cluster_adaptive_minimax_bpe",
+        "config_name": "english_lock_then_active_worst_language",
+        "english_max_x_constraint": english_max_x,
+        "english_constraint_pass": bool(final_x["en"] <= english_max_x),
+        "english_lock_merge": english_lock_merge,
+        "merge_count": len(merges),
+        "learned_token_budget": vocab_size - len(SPECIAL_TOKENS),
+        "base_symbol_count": len(vocab) - len(SPECIAL_TOKENS) - len(merges) - len([t for t in vocab if t.startswith("<unused_")]),
+        "hyperparameters": {
+            "english_rebuild_every": english_rebuild_every,
+            "post_lock_rebuild_every": post_lock_rebuild_every,
+        },
+        "selected_x_by_language": {LANG_NAME_BY_CODE[c]: float(final_x[c]) for c in lang_codes},
+        "selected_english_constraint_pass": bool(final_x["en"] <= english_max_x),
+        "selected_max_x": float(max_x),
+        "selected_delta_x": float(max_x - min_x),
+        "selected_score": final_score,
+        "target_history": target_history,
+        "token_reduction_by_language": {LANG_NAME_BY_CODE[c]: int(reduction_by_language[c]) for c in lang_codes},
+        "elapsed_seconds": round(time.time() - start_time, 3),
+        "explanation": "Merges first reduce English fertility until X <= 1.2. Afterwards English is excluded from scoring and each merge targets the currently highest-fertility Indian language.",
+    }
+    return model, diagnostics
+
+
+def run_selected_optimizer(
+    corpus: Dict[str, str],
+    optimizer: str,
+    vocab_size: int,
+    compare_baselines: bool = False,
+) -> Tuple[BPEModel, Dict[str, object]]:
+    if optimizer == "adaptive_minimax":
+        primary_model, primary_diag = train_adaptive_minimax_bpe(corpus, vocab_size=vocab_size, initial_units=INITIAL_UNITS)
+    elif optimizer == "constrained_greedy":
+        primary_model, primary_diag = run_constrained_greedy_search(corpus, vocab_size=vocab_size, initial_units=INITIAL_UNITS)
+    elif optimizer == "quota_search":
+        primary_model, primary_diag = run_quota_search(corpus, vocab_size=vocab_size, initial_units=INITIAL_UNITS)
+    else:  # pragma: no cover - argparse validates this path
+        raise ValueError(f"Unsupported optimizer: {optimizer}")
+
+    candidates = [(primary_model, primary_diag)]
+    if compare_baselines and optimizer != "constrained_greedy":
+        candidates.append(run_constrained_greedy_search(corpus, vocab_size=vocab_size, initial_units=INITIAL_UNITS))
+    if compare_baselines and optimizer != "quota_search":
+        candidates.append(run_quota_search(corpus, vocab_size=vocab_size, initial_units=INITIAL_UNITS))
+
+    evaluated = []
+    for model, diagnostics in candidates:
+        xs = {code: fertility_for_model(model, corpus[code])[2] for code in LANG_CODE_ORDER}
+        max_x, min_x, score = score_from_x(xs)
+        evaluated.append((model, diagnostics, xs, max_x, min_x, score))
+
+    # Constraint pass is mandatory. Among valid candidates, minimize the worst language first.
+    best_model, best_diag, best_xs, max_x, min_x, score = min(
+        evaluated,
+        key=lambda item: (
+            item[2]["en"] > 1.20,
+            item[3],
+            item[3] - item[4],
+            abs(item[2]["en"] - 1.20),
+        ),
+    )
+    result = dict(best_diag)
+    result["candidate_selection"] = "english_x_le_1.2_then_lowest_max_x_then_lowest_delta_x"
+    result["selected_x_by_language"] = {LANG_NAME_BY_CODE[c]: float(best_xs[c]) for c in LANG_CODE_ORDER}
+    result["selected_max_x"] = float(max_x)
+    result["selected_delta_x"] = float(max_x - min_x)
+    result["selected_score"] = score
+    result["candidate_leaderboard"] = [
+        {
+            "config_name": diagnostics.get("config_name", diagnostics.get("strategy", "unknown")),
+            "strategy": diagnostics.get("strategy"),
+            "english_constraint_pass": bool(xs["en"] <= 1.20),
+            "x_by_language": {LANG_NAME_BY_CODE[c]: float(xs[c]) for c in LANG_CODE_ORDER},
+            "max_x": float(candidate_max),
+            "delta_x": float(candidate_max - candidate_min),
+            "score": candidate_score,
+        }
+        for _, diagnostics, xs, candidate_max, candidate_min, candidate_score in sorted(
+            evaluated,
+            key=lambda item: (item[2]["en"] > 1.20, item[3], item[3] - item[4]),
+        )
+    ]
+    return best_model, result
+
+
 def run_constrained_greedy_search(
     corpus: Dict[str, str],
     vocab_size: int = DEFAULT_VOCAB_SIZE,
@@ -1561,6 +1817,9 @@ def build_data(
     force_fallback: bool = False,
     strict_live: bool = True,
     train_fraction: float = 0.80,
+    optimizer: str = "adaptive_minimax",
+    compare_baselines: bool = False,
+    reuse_corpus_dir: Path | None = None,
 ) -> Dict[str, object]:
     """Fetch real Wikipedia pages, train BPE, and write widget data.
 
@@ -1575,7 +1834,16 @@ def build_data(
 
     for lang in LANGUAGES:
         code = str(lang["code"])
-        if force_fallback:
+        if reuse_corpus_dir is not None:
+            corpus_path = reuse_corpus_dir / f"{code}.txt"
+            if not corpus_path.is_file():
+                raise RuntimeError(f"Missing cleaned corpus file: {corpus_path}")
+            text = corpus_path.read_text(encoding="utf-8")
+            if len(word_units(text)) < 100:
+                raise RuntimeError(f"Cleaned corpus is too short for {lang['name']}: {corpus_path}")
+            status = {"source": "existing_cleaned_corpus", "ok": True, "error": None}
+            build_mode = "existing_cleaned_corpus"
+        elif force_fallback:
             text = clean_extract(FALLBACK_TEXT[code], lang["stop_headings"])
             status = {"source": "embedded_fallback_sample", "ok": False, "error": "forced sample mode; not valid for assignment"}
             build_mode = "offline_fallback_sample_not_for_submission"
@@ -1611,9 +1879,12 @@ def build_data(
             "full_word_units": len(word_units(corpus[code])),
         }
 
-    # Assignment tokenizer: grapheme-cluster BPE with objective-guided constrained greedy merge selection. Training internals use deduplicated word-frequency dictionaries and integer-ID symbol tuples.
-    # The optimizer enforces English X <= 1.2 pressure during training and then minimizes max(X)-min(X).
-    model, optimizer_diagnostics = run_constrained_greedy_search(corpus, vocab_size=vocab_size, initial_units=INITIAL_UNITS)
+    model, optimizer_diagnostics = run_selected_optimizer(
+        corpus,
+        optimizer=optimizer,
+        vocab_size=vocab_size,
+        compare_baselines=compare_baselines,
+    )
 
     token_freq_full: Counter[str] = collections.Counter()
     for lang in LANGUAGES:
@@ -1663,7 +1934,7 @@ def build_data(
         "tokenizer_type": "word_boundary_bpe",
         "initial_unit_mode": INITIAL_UNITS,
         "segmentation_description": "Words are split on whitespace. Each word begins with ▁ and is then split into Unicode grapheme/akshara-like clusters before BPE merges are applied.",
-        "description": "Shared grapheme-cluster BPE tokenizer trained on the full India Wikipedia articles in English, Hindi, Telugu, and Kannada, optimized with objective-guided constrained greedy BPE to enforce English X <= 1.2 and reduce cross-language fertility gap. Internally, training deduplicates each corpus into word-frequency dictionaries and represents words as integer ID tuples for faster candidate search.",
+        "description": "Shared grapheme-cluster BPE tokenizer trained on full India Wikipedia articles in English, Hindi, Telugu, and Kannada. The default adaptive minimax optimizer reaches English X <= 1.2, then excludes English from merge scoring and targets the current highest-fertility Indian language.",
         "optimization": optimizer_diagnostics,
         "vocab_size_requested": vocab_size,
         "vocab_size_actual": len(model.vocab),
@@ -1688,8 +1959,8 @@ def build_data(
                 for l in LANGUAGES
             ],
             "initial_units": "Unicode grapheme/akshara-like clusters, not raw Unicode codepoints",
-            "training_weighting": "objective-guided constrained greedy BPE: candidate merges are scored by estimated reduction in fertility X, with dynamic pressure for English while X > 1.2 and for languages far above the minimum X. No text is deleted or sampled for the submitted score.",
-            "optimization_strategy": "grapheme-cluster BPE + constrained greedy merge selection + integer-ID word-frequency training + candidate configuration search",
+            "training_weighting": "Default adaptive minimax BPE: merges first reduce English X to <= 1.2. English is then excluded from merge scoring and the current highest-fertility Indian language receives the next merge priority. No text is deleted or sampled for the submitted score.",
+            "optimization_strategy": "grapheme-cluster BPE + integer-ID word-frequency training + English-lock adaptive minimax merge selection",
             "train_eval_split": "assignment metric uses full article text; held-out diagnostic separately trains on first 80% and evaluates on last 20%",
             "why_holdout": "The held-out diagnostic is shown only as a sanity check. It helps detect whether a 10k BPE vocabulary is memorising article-specific whole words.",
             "vocab_budget": f"{vocab_size} total tokens including {len(SPECIAL_TOKENS)} special tokens",
@@ -1723,7 +1994,7 @@ def build_data(
             "sorted_by_x_desc": [x["language"] for x in held_sorted],
         },
         "optimizer_diagnostics": optimizer_diagnostics,
-        "quota_search_diagnostics": optimizer_diagnostics,
+        "quota_search_diagnostics": optimizer_diagnostics if optimizer == "quota_search" else None,
         "per_language": per_language,
         "full_page_per_language": per_language,
         "heldout_diagnostic_per_language": heldout_per_language,
@@ -1758,9 +2029,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--force-fallback", action="store_true", help="Debug only: use embedded sample text. Do not use for submission.")
     parser.add_argument("--strict-live", action="store_true", default=True, help="Default: fail if live Wikipedia fetch fails; kept for compatibility.")
     parser.add_argument("--train-fraction", type=float, default=0.80, help="Fraction of each article used to train raw baseline BPE before held-out evaluation")
+    parser.add_argument("--optimizer", choices=["adaptive_minimax", "constrained_greedy", "quota_search"], default="adaptive_minimax", help="Tokenizer optimization strategy")
+    parser.add_argument("--compare-baselines", action="store_true", help="Also train constrained-greedy and quota-search baselines; select the valid model with the lowest maximum X.")
+    parser.add_argument("--reuse-corpus-dir", type=Path, help="Read the four existing cleaned corpus files instead of fetching Wikipedia")
     args = parser.parse_args(argv)
 
-    metrics = build_data(Path(args.out), vocab_size=args.vocab_size, force_fallback=args.force_fallback, strict_live=args.strict_live, train_fraction=args.train_fraction)
+    metrics = build_data(Path(args.out), vocab_size=args.vocab_size, force_fallback=args.force_fallback, strict_live=args.strict_live, train_fraction=args.train_fraction, optimizer=args.optimizer, compare_baselines=args.compare_baselines, reuse_corpus_dir=args.reuse_corpus_dir)
     print(json.dumps(metrics["summary"], ensure_ascii=False, indent=2))
     return 0
 
