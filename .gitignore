@@ -3,3 +3,8 @@ __pycache__/
 *.pyc
 .venv/
 .netlify/
+*corpus/
+*tokenizer-comparison/
+*.txt
+*tokenizer.json
+experiments/2026-07-10-rendered-article/

@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>India Wikipedia BPE Tokenizer Widget</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="shell">
+    <section class="hero">
+      <div>
+        <p class="eyebrow">Tokenizer fertility assignment</p>
+        <h1>India Wikipedia Constrained Greedy BPE Tokenizer</h1>
+        <p class="subtitle">10,000-token shared BPE vocabulary using grapheme/akshara-like initial units plus objective-guided greedy merge selection. The optimizer adds pressure for English while X > 1.2 and for the current high-fertility language to reduce the cross-language gap on real India Wikipedia pages.</p>
+      </div>
+      <div class="score-card">
+        <span class="label">Self score</span>
+        <strong id="score">—</strong>
+        <span id="scoreFormula" class="mini">1000 / (max X − min X)</span>
+      </div>
+    </section>
+
+    <section id="warning" class="warning hidden"></section>
+
+    <section class="grid four" id="summaryCards"></section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Language fertility ratios</h2>
+          <p>Main score uses the full cleaned Wikipedia article for each language: X = BPE tokens / whitespace word units. Lower is better; the score rewards a smaller max–min gap.</p>
+        </div>
+        <div class="pill" id="builtAt">Loading…</div>
+      </div>
+      <div class="table-wrap">
+        <table id="languageTable">
+          <thead>
+            <tr>
+              <th>Rank</th>
+              <th>Language</th>
+              <th>Wiki page</th>
+              <th>Word units</th>
+              <th>Unique words</th>
+              <th>BPE tokens</th>
+              <th>Unique BPE used</th>
+              <th>Initial-unit baseline X</th>
+              <th>BPE X</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div id="bars" class="bars"></div>
+    </section>
+
+    <section class="panel" id="quotaPanel">
+      <div class="panel-head">
+        <div>
+          <h2>Constrained greedy optimizer</h2>
+          <p>The submitted tokenizer is chosen from objective-guided greedy BPE candidates. Each merge is scored by estimated reduction in fertility X, with dynamic pressure for English while X must be pushed to ≤ 1.2 and for languages far above the minimum X.</p>
+        </div>
+      </div>
+      <div id="quotaSummary" class="grid four"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Held-out sanity diagnostic</h2>
+          <p>This separately trains BPE on the first 80% of each article and evaluates on the unseen last 20%. It is shown only to detect whole-word memorisation risk; the self score above uses the full real pages.</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table id="heldoutTable">
+          <thead>
+            <tr>
+              <th>Language</th>
+              <th>Held-out word units</th>
+              <th>BPE tokens</th>
+              <th>Initial-unit baseline X</th>
+              <th>Held-out BPE X</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Tokenizer vocabulary</h2>
+          <p>Search and inspect every token in the 10,000-token shared vocabulary. Frequencies shown are full-corpus frequencies from the submitted tokenizer.</p>
+        </div>
+        <div class="actions">
+          <a href="data/tokenizer.json" download>Download Tokenizer.json</a>
+          <a href="data/vocab.txt" download>Download vocab.txt</a>
+          <a href="data/metrics.json" download>Download metrics.json</a>
+        </div>
+      </div>
+      <div class="controls">
+        <input id="tokenSearch" type="search" placeholder="Search token, id, visible form…" />
+        <select id="tokenFilter">
+          <option value="all">All tokens</option>
+          <option value="used">Used in corpus</option>
+          <option value="special">Special tokens</option>
+          <option value="unused">Unused/reserved tokens</option>
+        </select>
+        <span id="tokenCount" class="pill">—</span>
+      </div>
+      <div class="table-wrap vocab-table">
+        <table id="vocabTable">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Token</th>
+              <th>Visible form</th>
+              <th>Frequency</th>
+              <th>Chars</th>
+              <th>Type</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel method">
+      <h2>Method notes</h2>
+      <div id="methodNotes"></div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+started_at_utc=2026-07-10T17:57:21+00:00
+corpus=complete rendered Wikipedia article corpus; no held-out split
+optimizer=constrained_greedy
+constrained_configs=['fair_first_rescue_5500']
+Training objective-guided constrained BPE v3 candidates...
+  Candidate: fair_first_rescue_5500
+    English pass=False en=1.6508 delta=0.2946 score=3394.0213053178036
+comparison_report=/home/kakashi/ERA_v5/india-bpe-tokenizer-widget-constrained-v4-intdict/experiments/full_rendered_wikipedia_10k/fair_first_rescue_5500/tokenizer-comparison/comparison.json
+{
+  "requested_vocab_size": 10000,
+  "actual_vocab_size": 10000,
+  "special_token_count": 4,
+  "learned_token_count": 9996,
+  "merge_count": 7612,
+  "english_constraint_x_le_1_2": false,
+  "english_x": 1.6508001512096775,
+  "selected_quotas": {},
+  "optimization_strategy": "grapheme_cluster_constrained_greedy_bpe_v4_int_id_wordfreq",
+  "selected_config": "fair_first_rescue_5500",
+  "max_x": 1.9454358974358974,
+  "min_x": 1.6508001512096775,
+  "delta_x": 0.2946357462262199,
+  "score": 3394.0213053178036,
+  "score_display": "3,394.02",
+  "sorted_by_x_desc": [
+    "Telugu",
+    "Kannada",
+    "Hindi",
+    "English"
+  ]
+}
+completed_at_utc=2026-07-10T17:58:30+00:00

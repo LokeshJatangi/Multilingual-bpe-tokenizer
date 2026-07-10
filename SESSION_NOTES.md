@@ -56,3 +56,60 @@ The first command regenerates the custom tokenizer and widget metrics. The secon
 - Netlify site ID: `bd4b349a-be31-4bf8-ac42-0a0210318204`
 - Verified production deploy ID: `6a512b5f9c9d89072212dfde`
 - The previous site, https://splendid-kelpie-eabfc6.netlify.app/, was verified unchanged and continues to serve the legacy tokenizer build.
+
+## Full Rendered Wikipedia Corpus Experiment (2026-07-10)
+
+- `scripts/build_data.py` supports `--corpus-mode rendered_article`.
+- This mode fetches MediaWiki `action=parse` rendered article HTML and preserves visible article text including infobox/table text, captions, inline citations, Notes, References, Further reading, External links, and article footer/navigation text inside the article. Scripts, styles, SVG/math markup, and edit controls are excluded.
+- The reusable full corpus (English, Hindi, Telugu, Kannada) is saved at:
+
+  ```text
+  experiments/2026-07-10-rendered-article/adaptive_minimax/corpus/
+  ```
+
+- The full rendered corpus is substantially larger than the previous cleaned corpus. With the fixed 10,000-token shared-vocabulary budget, English cannot meet `X <= 1.2`: even English-only 10k BPE measured `X = 1.3328`. Therefore, no completed full-corpus experiment meets the English constraint.
+- Held-out diagnostics were removed from `build_data.py`. New builds train and evaluate only on the complete corpus; they do not write a `splits/` folder or held-out metrics.
+
+## Experiment Suite and Reports
+
+- `scripts/run_experiments.py` runs resumable full-corpus 10k experiments. It reuses the corpus above and writes each tokenizer, metrics, corpus copy, and `run.log` under:
+
+  ```text
+  experiments/full_rendered_wikipedia_10k/<experiment>/
+  ```
+
+- The suite includes `adaptive_minimax` plus all 21 historical constrained-greedy configurations from the initial approach. Completed-run status is recorded in `experiments/full_rendered_wikipedia_10k/manifest.json`.
+- `scripts/summarize_experiments.py` flattens the 22 completed `metrics.json` files into the decision CSV:
+
+  ```text
+  experiments/full_rendered_wikipedia_10k/full_corpus_experiment_summary.csv
+  ```
+
+  It includes optimizer/configuration, constraint result, overall max/min/delta/score, and per-language word units, BPE tokens, fertility, vocabulary usage, corpus hashes, and artifact paths.
+- Best fairness balance on the complete corpus is `fair_first_rescue_7000` (`delta X = 0.0869`, score `11,502.57`), but it fails the English constraint (`English X = 1.7313`).
+- A standalone full-corpus comparison of custom BPE (adaptive model), Llama, Gemma, and `o200k_base` is saved at:
+
+  ```text
+  experiments/full_rendered_wikipedia_10k/full_corpus_tokenizer_comparison/comparison.json
+  experiments/full_rendered_wikipedia_10k/full_corpus_tokenizer_comparison/comparison.csv
+  ```
+
+## Netlify State After Full-Corpus Work
+
+- A balanced-constraint full-corpus widget build was staged at:
+
+  ```text
+  experiments/full_rendered_wikipedia_10k/balanced_constraint_site/
+  ```
+
+- Its separate draft alias remains available at:
+
+  ```text
+  https://balanced-constraint-full-corpus--india-bpe-adaptive-widget.netlify.app
+  ```
+
+- Production was restored to the prior verified deployment `6a512b5f9c9d89072212dfde`; production URL remains:
+
+  ```text
+  https://india-bpe-adaptive-widget.netlify.app
+  ```

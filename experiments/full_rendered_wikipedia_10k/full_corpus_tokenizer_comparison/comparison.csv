@@ -1,0 +1,17 @@
+tokenizer,tokenizer_type,vocab_size,language_code,language,corpus_file,word_units,token_count,fertility,fertility_rounded,unk_supported,unk_token,unk_count,has_unk
+custom_bpe,word_boundary_bpe,10000,en,English,en.txt,31744,45727,1.440492691532258,1.4405,True,<unk>,0,False
+llama,huggingface_bpe,201135,en,English,en.txt,31744,55287,1.7416519657258065,1.7417,False,,,
+gemma,huggingface_bpe,262144,en,English,en.txt,31744,61680,1.9430443548387097,1.943,True,<unk>,0,False
+o200k_base,tiktoken_bpe,200019,en,English,en.txt,31744,55098,1.7356980846774193,1.7357,False,,,
+custom_bpe,word_boundary_bpe,10000,hi,Hindi,hi.txt,15664,52005,3.3200331971399386,3.32,True,<unk>,0,False
+llama,huggingface_bpe,201135,hi,Hindi,hi.txt,15664,33561,2.142556179775281,2.1426,False,,,
+gemma,huggingface_bpe,262144,hi,Hindi,hi.txt,15664,29326,1.872191011235955,1.8722,True,<unk>,0,False
+o200k_base,tiktoken_bpe,200019,hi,Hindi,hi.txt,15664,31811,2.030835035750766,2.0308,False,,,
+custom_bpe,word_boundary_bpe,10000,te,Telugu,te.txt,4875,20750,4.256410256410256,4.2564,True,<unk>,0,False
+llama,huggingface_bpe,201135,te,Telugu,te.txt,4875,22925,4.702564102564103,4.7026,False,,,
+gemma,huggingface_bpe,262144,te,Telugu,te.txt,4875,17350,3.5589743589743588,3.559,True,<unk>,0,False
+o200k_base,tiktoken_bpe,200019,te,Telugu,te.txt,4875,17600,3.6102564102564103,3.6103,False,,,
+custom_bpe,word_boundary_bpe,10000,kn,Kannada,kn.txt,2111,8124,3.8484130743723353,3.8484,True,<unk>,0,False
+llama,huggingface_bpe,201135,kn,Kannada,kn.txt,2111,8068,3.821885362387494,3.8219,False,,,
+gemma,huggingface_bpe,262144,kn,Kannada,kn.txt,2111,7394,3.5026054002842253,3.5026,True,<unk>,0,False
+o200k_base,tiktoken_bpe,200019,kn,Kannada,kn.txt,2111,6513,3.0852676456655614,3.0853,False,,,

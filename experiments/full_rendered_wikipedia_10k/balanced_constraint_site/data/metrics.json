@@ -1,0 +1,577 @@
+{
+  "assignment": "India Wikipedia multilingual BPE tokenizer fertility fairness",
+  "built_at_utc": "2026-07-10T17:53:11+00:00",
+  "build_mode": "existing_cleaned_corpus",
+  "evaluation_mode": "assignment_full_article_text",
+  "method": {
+    "corpus": "Live rendered Wikipedia article HTML converted to visible text. It retains article content including infobox/table text, captions, inline citations, Notes, References, Further reading, External links, and article footer/navigation text rendered inside the article. Scripts, styles, SVG/math markup, and edit controls are excluded.",
+    "corpus_mode": "rendered_article",
+    "languages": [
+      {
+        "code": "en",
+        "language": "English",
+        "wiki_title": "India",
+        "source_url": "https://en.wikipedia.org/wiki/India"
+      },
+      {
+        "code": "hi",
+        "language": "Hindi",
+        "wiki_title": "भारत",
+        "source_url": "https://hi.wikipedia.org/wiki/भारत"
+      },
+      {
+        "code": "te",
+        "language": "Telugu",
+        "wiki_title": "భారతదేశం",
+        "source_url": "https://te.wikipedia.org/wiki/భారతదేశం"
+      },
+      {
+        "code": "kn",
+        "language": "Kannada",
+        "wiki_title": "ಭಾರತ",
+        "source_url": "https://kn.wikipedia.org/wiki/ಭಾರತ"
+      }
+    ],
+    "initial_units": "Unicode grapheme/akshara-like clusters, not raw Unicode codepoints",
+    "training_weighting": "Default adaptive minimax BPE: merges first reduce English X to <= 1.2. English is then excluded from merge scoring and the current highest-fertility Indian language receives the next merge priority. No text is deleted or sampled for the submitted score.",
+    "optimization_strategy": "grapheme-cluster BPE + integer-ID word-frequency training + English-lock adaptive minimax merge selection",
+    "training_and_evaluation": "The tokenizer is trained and evaluated on the complete rendered Wikipedia article corpus for all four languages. No held-out corpus is created or retained.",
+    "vocab_budget": "10000 total tokens including 4 special tokens",
+    "ratio_definition": "X = total BPE tokens after grapheme-cluster BPE encoding of the full cleaned article / whitespace word units in the same full cleaned article",
+    "score_formula": "1000 / (max(X1..X4) - min(X1..X4))"
+  },
+  "summary": {
+    "requested_vocab_size": 10000,
+    "actual_vocab_size": 10000,
+    "special_token_count": 4,
+    "learned_token_count": 9996,
+    "merge_count": 7612,
+    "english_constraint_x_le_1_2": false,
+    "english_x": 1.5814012096774193,
+    "selected_quotas": {},
+    "optimization_strategy": "grapheme_cluster_constrained_greedy_bpe_v4_int_id_wordfreq",
+    "selected_config": "balanced_constraint",
+    "max_x": 2.0812307692307694,
+    "min_x": 1.5814012096774193,
+    "delta_x": 0.4998295595533502,
+    "score": 2000.6819942654138,
+    "score_display": "2,000.68",
+    "sorted_by_x_desc": [
+      "Telugu",
+      "Hindi",
+      "Kannada",
+      "English"
+    ]
+  },
+  "optimizer_diagnostics": {
+    "strategy": "grapheme_cluster_constrained_greedy_bpe_v4_int_id_wordfreq",
+    "config_name": "balanced_constraint",
+    "english_max_x_constraint": 1.2,
+    "english_constraint_pass": false,
+    "learned_token_budget": 9996,
+    "base_symbol_count": 2384,
+    "merge_count": 7612,
+    "internal_training_representation": "tuple[int, ...] per unique word; pair keys are tuple[int, int]",
+    "corpus_deduplication": "per-language Counter: unique whitespace word -> frequency",
+    "unique_word_entries_by_language": {
+      "English": 10056,
+      "Hindi": 4906,
+      "Telugu": 2833,
+      "Kannada": 1354
+    },
+    "total_unique_word_entries": 19149,
+    "hyperparameters": {
+      "english_boost": 18.0,
+      "fairness_strength": 5.5,
+      "worst_boost": 3.0,
+      "min_pressure": 0.02,
+      "rebuild_every": 18,
+      "constraint_start_merge": 0
+    },
+    "selected_x_by_language": {
+      "English": 1.5814012096774193,
+      "Hindi": 2.07635342185904,
+      "Telugu": 2.0812307692307694,
+      "Kannada": 2.0611084793936523
+    },
+    "selected_english_constraint_pass": false,
+    "selected_delta_x": 0.4998295595533502,
+    "selected_score": 2000.6819942654138,
+    "progress_checkpoints": [
+      {
+        "merge_count": 1,
+        "vocab_size_so_far": 2389,
+        "x_by_language": {
+          "English": 6.53581779233871,
+          "Hindi": 4.248531664964249,
+          "Telugu": 5.409435897435897,
+          "Kannada": 5.430127901468499
+        },
+        "english_constraint_pass": false,
+        "max_x": 6.53581779233871,
+        "min_x": 4.248531664964249,
+        "delta_x": 2.287286127374461,
+        "score": 437.1993464358934
+      },
+      {
+        "merge_count": 500,
+        "vocab_size_so_far": 2888,
+        "x_by_language": {
+          "English": 3.0190272177419355,
+          "Hindi": 3.585035750766088,
+          "Telugu": 3.998974358974359,
+          "Kannada": 4.012790146849834
+        },
+        "english_constraint_pass": false,
+        "max_x": 4.012790146849834,
+        "min_x": 3.0190272177419355,
+        "delta_x": 0.9937629291078989,
+        "score": 1006.2762160968313
+      },
+      {
+        "merge_count": 1000,
+        "vocab_size_so_far": 3388,
+        "x_by_language": {
+          "English": 2.5758568548387095,
+          "Hindi": 3.1980975485188967,
+          "Telugu": 3.606974358974359,
+          "Kannada": 3.5916627190904786
+        },
+        "english_constraint_pass": false,
+        "max_x": 3.606974358974359,
+        "min_x": 2.5758568548387095,
+        "delta_x": 1.0311175041356493,
+        "score": 969.8215731855565
+      },
+      {
+        "merge_count": 1500,
+        "vocab_size_so_far": 3888,
+        "x_by_language": {
+          "English": 2.342836441532258,
+          "Hindi": 2.9799540347293156,
+          "Telugu": 3.325128205128205,
+          "Kannada": 3.276646139270488
+        },
+        "english_constraint_pass": false,
+        "max_x": 3.325128205128205,
+        "min_x": 2.342836441532258,
+        "delta_x": 0.9822917635959469,
+        "score": 1018.0274711244928
+      },
+      {
+        "merge_count": 2000,
+        "vocab_size_so_far": 4388,
+        "x_by_language": {
+          "English": 2.1857988911290325,
+          "Hindi": 2.872829417773238,
+          "Telugu": 3.1003076923076924,
+          "Kannada": 3.0937944102321175
+        },
+        "english_constraint_pass": false,
+        "max_x": 3.1003076923076924,
+        "min_x": 2.1857988911290325,
+        "delta_x": 0.91450880117866,
+        "score": 1093.483188692285
+      },
+      {
+        "merge_count": 2500,
+        "vocab_size_so_far": 4888,
+        "x_by_language": {
+          "English": 2.0728956653225805,
+          "Hindi": 2.7253575076608785,
+          "Telugu": 2.9396923076923076,
+          "Kannada": 2.9265750828990997
+        },
+        "english_constraint_pass": false,
+        "max_x": 2.9396923076923076,
+        "min_x": 2.0728956653225805,
+        "delta_x": 0.8667966423697271,
+        "score": 1153.673135219017
+      },
+      {
+        "merge_count": 3000,
+        "vocab_size_so_far": 5388,
+        "x_by_language": {
+          "English": 1.981413810483871,
+          "Hindi": 2.6015066394279875,
+          "Telugu": 2.813128205128205,
+          "Kannada": 2.795831359545239
+        },
+        "english_constraint_pass": false,
+        "max_x": 2.813128205128205,
+        "min_x": 1.981413810483871,
+        "delta_x": 0.8317143946443339,
+        "score": 1202.335809551102
+      },
+      {
+        "merge_count": 3500,
+        "vocab_size_so_far": 5888,
+        "x_by_language": {
+          "English": 1.916110131048387,
+          "Hindi": 2.517109295199183,
+          "Telugu": 2.661948717948718,
+          "Kannada": 2.65419232591189
+        },
+        "english_constraint_pass": false,
+        "max_x": 2.661948717948718,
+        "min_x": 1.916110131048387,
+        "delta_x": 0.745838586900331,
+        "score": 1340.7726786514916
+      },
+      {
+        "merge_count": 4000,
+        "vocab_size_so_far": 6388,
+        "x_by_language": {
+          "English": 1.858303931451613,
+          "Hindi": 2.432775791624106,
+          "Telugu": 2.5513846153846154,
+          "Kannada": 2.5300805305542395
+        },
+        "english_constraint_pass": false,
+        "max_x": 2.5513846153846154,
+        "min_x": 1.858303931451613,
+        "delta_x": 0.6930806839330024,
+        "score": 1442.8334581845977
+      },
+      {
+        "merge_count": 4500,
+        "vocab_size_so_far": 6888,
+        "x_by_language": {
+          "English": 1.7817855342741935,
+          "Hindi": 2.418858529111338,
+          "Telugu": 2.543794871794872,
+          "Kannada": 2.5267645665561345
+        },
+        "english_constraint_pass": false,
+        "max_x": 2.543794871794872,
+        "min_x": 1.7817855342741935,
+        "delta_x": 0.7620093375206785,
+        "score": 1312.3198768845314
+      },
+      {
+        "merge_count": 5000,
+        "vocab_size_so_far": 7388,
+        "x_by_language": {
+          "English": 1.7451171875,
+          "Hindi": 2.332865168539326,
+          "Telugu": 2.446974358974359,
+          "Kannada": 2.411653244907627
+        },
+        "english_constraint_pass": false,
+        "max_x": 2.446974358974359,
+        "min_x": 1.7451171875,
+        "delta_x": 0.7018571714743591,
+        "score": 1424.7913117413134
+      },
+      {
+        "merge_count": 5500,
+        "vocab_size_so_far": 7888,
+        "x_by_language": {
+          "English": 1.6830582157258065,
+          "Hindi": 2.3258426966292136,
+          "Telugu": 2.4443076923076923,
+          "Kannada": 2.41117953576504
+        },
+        "english_constraint_pass": false,
+        "max_x": 2.4443076923076923,
+        "min_x": 1.6830582157258065,
+        "delta_x": 0.7612494765818858,
+        "score": 1313.6298030576477
+      },
+      {
+        "merge_count": 6000,
+        "vocab_size_so_far": 8388,
+        "x_by_language": {
+          "English": 1.6726625504032258,
+          "Hindi": 2.210737997957099,
+          "Telugu": 2.2857435897435896,
+          "Kannada": 2.241117953576504
+        },
+        "english_constraint_pass": false,
+        "max_x": 2.2857435897435896,
+        "min_x": 1.6726625504032258,
+        "delta_x": 0.6130810393403638,
+        "score": 1631.1057361616276
+      },
+      {
+        "merge_count": 6500,
+        "vocab_size_so_far": 8888,
+        "x_by_language": {
+          "English": 1.6287487399193548,
+          "Hindi": 2.184435648621042,
+          "Telugu": 2.277128205128205,
+          "Kannada": 2.2349597347228802
+        },
+        "english_constraint_pass": false,
+        "max_x": 2.277128205128205,
+        "min_x": 1.6287487399193548,
+        "delta_x": 0.6483794652088501,
+        "score": 1542.3067102809757
+      },
+      {
+        "merge_count": 7000,
+        "vocab_size_so_far": 9388,
+        "x_by_language": {
+          "English": 1.6150138608870968,
+          "Hindi": 2.1154239019407557,
+          "Telugu": 2.1565128205128206,
+          "Kannada": 2.1463761250592137
+        },
+        "english_constraint_pass": false,
+        "max_x": 2.1565128205128206,
+        "min_x": 1.6150138608870968,
+        "delta_x": 0.5414989596257238,
+        "score": 1846.7256164096518
+      },
+      {
+        "merge_count": 7500,
+        "vocab_size_so_far": 9888,
+        "x_by_language": {
+          "English": 1.5919858870967742,
+          "Hindi": 2.07635342185904,
+          "Telugu": 2.0812307692307694,
+          "Kannada": 2.0611084793936523
+        },
+        "english_constraint_pass": false,
+        "max_x": 2.0812307692307694,
+        "min_x": 1.5919858870967742,
+        "delta_x": 0.4892448821339952,
+        "score": 2043.9661946757337
+      },
+      {
+        "merge_count": 7612,
+        "vocab_size_so_far": 10000,
+        "x_by_language": {
+          "English": 1.5814012096774193,
+          "Hindi": 2.07635342185904,
+          "Telugu": 2.0812307692307694,
+          "Kannada": 2.0611084793936523
+        },
+        "english_constraint_pass": false,
+        "max_x": 2.0812307692307694,
+        "min_x": 1.5814012096774193,
+        "delta_x": 0.4998295595533502,
+        "score": 2000.6819942654138
+      }
+    ],
+    "elapsed_seconds": 33.719,
+    "explanation": "Training uses integer ID tuples and per-language word-frequency dictionaries. Each legal BPE merge is still exported as readable string merge rules in tokenizer.json.",
+    "candidate_leaderboard": [
+      {
+        "config_name": "balanced_constraint",
+        "strategy": "grapheme_cluster_constrained_greedy_bpe_v4_int_id_wordfreq",
+        "english_constraint_pass": false,
+        "x_by_language": {
+          "English": 1.5814012096774193,
+          "Hindi": 2.07635342185904,
+          "Telugu": 2.0812307692307694,
+          "Kannada": 2.0611084793936523
+        },
+        "max_x": 2.0812307692307694,
+        "delta_x": 0.4998295595533502,
+        "score": 2000.6819942654138
+      }
+    ],
+    "searched_candidate_count": 1,
+    "exact_checked_count": 1,
+    "candidate_selection": "english_x_le_1.2_then_lowest_max_x_then_lowest_delta_x",
+    "selected_max_x": 2.0812307692307694
+  },
+  "quota_search_diagnostics": null,
+  "per_language": [
+    {
+      "code": "en",
+      "language": "English",
+      "wiki_title": "India",
+      "source_url": "https://en.wikipedia.org/wiki/India",
+      "word_units": 31744,
+      "unique_word_types": 10056,
+      "bpe_tokens": 50200,
+      "unique_bpe_tokens_used": 5346,
+      "characters": 210356,
+      "initial_baseline_tokens": 210356,
+      "initial_baseline_x": 6.62663810483871,
+      "char_baseline_tokens": 210356,
+      "char_baseline_x": 6.62663810483871,
+      "fertility_x": 1.5814012096774193,
+      "fertility_x_rounded": 1.5814,
+      "source_status": {
+        "source": "existing_cleaned_corpus",
+        "ok": true,
+        "error": null
+      },
+      "corpus_sha256": "af80739c271b496cc37f7331baba48505892134b012f98d9f46dd79dc15b6fb5",
+      "initial_unit_mode": "grapheme"
+    },
+    {
+      "code": "hi",
+      "language": "Hindi",
+      "wiki_title": "भारत",
+      "source_url": "https://hi.wikipedia.org/wiki/भारत",
+      "word_units": 15664,
+      "unique_word_types": 4906,
+      "bpe_tokens": 32524,
+      "unique_bpe_tokens_used": 2800,
+      "characters": 91509,
+      "initial_baseline_tokens": 66698,
+      "initial_baseline_x": 4.258043922369765,
+      "char_baseline_tokens": 66698,
+      "char_baseline_x": 4.258043922369765,
+      "fertility_x": 2.07635342185904,
+      "fertility_x_rounded": 2.0764,
+      "source_status": {
+        "source": "existing_cleaned_corpus",
+        "ok": true,
+        "error": null
+      },
+      "corpus_sha256": "6496997a7f52c5ccc9553e79671ddb44b663187eb8363b683ffaf5cdd08bf128",
+      "initial_unit_mode": "grapheme"
+    },
+    {
+      "code": "te",
+      "language": "Telugu",
+      "wiki_title": "భారతదేశం",
+      "source_url": "https://te.wikipedia.org/wiki/భారతదేశం",
+      "word_units": 4875,
+      "unique_word_types": 2833,
+      "bpe_tokens": 10146,
+      "unique_bpe_tokens_used": 2451,
+      "characters": 39504,
+      "initial_baseline_tokens": 26423,
+      "initial_baseline_x": 5.420102564102564,
+      "char_baseline_tokens": 26423,
+      "char_baseline_x": 5.420102564102564,
+      "fertility_x": 2.0812307692307694,
+      "fertility_x_rounded": 2.0812,
+      "source_status": {
+        "source": "existing_cleaned_corpus",
+        "ok": true,
+        "error": null
+      },
+      "corpus_sha256": "4b51596f83d1df8afac75c9235e11cff57dcdfcbf061edc2d7baea1ee47fce07",
+      "initial_unit_mode": "grapheme"
+    },
+    {
+      "code": "kn",
+      "language": "Kannada",
+      "wiki_title": "ಭಾರತ",
+      "source_url": "https://kn.wikipedia.org/wiki/ಭಾರತ",
+      "word_units": 2111,
+      "unique_word_types": 1354,
+      "bpe_tokens": 4351,
+      "unique_bpe_tokens_used": 1545,
+      "characters": 15685,
+      "initial_baseline_tokens": 11487,
+      "initial_baseline_x": 5.4414969208905735,
+      "char_baseline_tokens": 11487,
+      "char_baseline_x": 5.4414969208905735,
+      "fertility_x": 2.0611084793936523,
+      "fertility_x_rounded": 2.0611,
+      "source_status": {
+        "source": "existing_cleaned_corpus",
+        "ok": true,
+        "error": null
+      },
+      "corpus_sha256": "b4c0df0f513cbf1caf10c0e248b2f2a5b21a0b5053cf367d6618e4a3da7e3470",
+      "initial_unit_mode": "grapheme"
+    }
+  ],
+  "full_page_per_language": [
+    {
+      "code": "en",
+      "language": "English",
+      "wiki_title": "India",
+      "source_url": "https://en.wikipedia.org/wiki/India",
+      "word_units": 31744,
+      "unique_word_types": 10056,
+      "bpe_tokens": 50200,
+      "unique_bpe_tokens_used": 5346,
+      "characters": 210356,
+      "initial_baseline_tokens": 210356,
+      "initial_baseline_x": 6.62663810483871,
+      "char_baseline_tokens": 210356,
+      "char_baseline_x": 6.62663810483871,
+      "fertility_x": 1.5814012096774193,
+      "fertility_x_rounded": 1.5814,
+      "source_status": {
+        "source": "existing_cleaned_corpus",
+        "ok": true,
+        "error": null
+      },
+      "corpus_sha256": "af80739c271b496cc37f7331baba48505892134b012f98d9f46dd79dc15b6fb5",
+      "initial_unit_mode": "grapheme"
+    },
+    {
+      "code": "hi",
+      "language": "Hindi",
+      "wiki_title": "भारत",
+      "source_url": "https://hi.wikipedia.org/wiki/भारत",
+      "word_units": 15664,
+      "unique_word_types": 4906,
+      "bpe_tokens": 32524,
+      "unique_bpe_tokens_used": 2800,
+      "characters": 91509,
+      "initial_baseline_tokens": 66698,
+      "initial_baseline_x": 4.258043922369765,
+      "char_baseline_tokens": 66698,
+      "char_baseline_x": 4.258043922369765,
+      "fertility_x": 2.07635342185904,
+      "fertility_x_rounded": 2.0764,
+      "source_status": {
+        "source": "existing_cleaned_corpus",
+        "ok": true,
+        "error": null
+      },
+      "corpus_sha256": "6496997a7f52c5ccc9553e79671ddb44b663187eb8363b683ffaf5cdd08bf128",
+      "initial_unit_mode": "grapheme"
+    },
+    {
+      "code": "te",
+      "language": "Telugu",
+      "wiki_title": "భారతదేశం",
+      "source_url": "https://te.wikipedia.org/wiki/భారతదేశం",
+      "word_units": 4875,
+      "unique_word_types": 2833,
+      "bpe_tokens": 10146,
+      "unique_bpe_tokens_used": 2451,
+      "characters": 39504,
+      "initial_baseline_tokens": 26423,
+      "initial_baseline_x": 5.420102564102564,
+      "char_baseline_tokens": 26423,
+      "char_baseline_x": 5.420102564102564,
+      "fertility_x": 2.0812307692307694,
+      "fertility_x_rounded": 2.0812,
+      "source_status": {
+        "source": "existing_cleaned_corpus",
+        "ok": true,
+        "error": null
+      },
+      "corpus_sha256": "4b51596f83d1df8afac75c9235e11cff57dcdfcbf061edc2d7baea1ee47fce07",
+      "initial_unit_mode": "grapheme"
+    },
+    {
+      "code": "kn",
+      "language": "Kannada",
+      "wiki_title": "ಭಾರತ",
+      "source_url": "https://kn.wikipedia.org/wiki/ಭಾರತ",
+      "word_units": 2111,
+      "unique_word_types": 1354,
+      "bpe_tokens": 4351,
+      "unique_bpe_tokens_used": 1545,
+      "characters": 15685,
+      "initial_baseline_tokens": 11487,
+      "initial_baseline_x": 5.4414969208905735,
+      "char_baseline_tokens": 11487,
+      "char_baseline_x": 5.4414969208905735,
+      "fertility_x": 2.0611084793936523,
+      "fertility_x_rounded": 2.0611,
+      "source_status": {
+        "source": "existing_cleaned_corpus",
+        "ok": true,
+        "error": null
+      },
+      "corpus_sha256": "b4c0df0f513cbf1caf10c0e248b2f2a5b21a0b5053cf367d6618e4a3da7e3470",
+      "initial_unit_mode": "grapheme"
+    }
+  ]
+}

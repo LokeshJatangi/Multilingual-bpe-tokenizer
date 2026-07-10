@@ -1,0 +1,41 @@
+started_at_utc=2026-07-10T17:58:43+00:00
+corpus=complete rendered Wikipedia article corpus; no held-out split
+optimizer=constrained_greedy
+constrained_configs=['fair_first_rescue_7000']
+Training objective-guided constrained BPE v3 candidates...
+  Candidate: fair_first_rescue_7000
+    English pass=False en=1.7313 delta=0.0869 score=11502.568328646747
+{
+  "requested_vocab_size": 10000,
+  "actual_vocab_size": 10000,
+  "special_token_count": 4,
+  "learned_token_count": 9996,
+  "merge_count": 7612,
+  "english_constraint_x_le_1_2": false,
+  "english_x": 1.7313193044354838,
+  "selected_quotas": {},
+  "optimization_strategy": "grapheme_cluster_constrained_greedy_bpe_v4_int_id_wordfreq",
+  "selected_config": "fair_first_rescue_7000",
+  "max_x": 1.8182564102564103,
+  "min_x": 1.7313193044354838,
+  "delta_x": 0.08693710582092651,
+  "score": 11502.568328646747,
+  "score_display": "11,502.57",
+  "sorted_by_x_desc": [
+    "Telugu",
+    "Kannada",
+    "Hindi",
+    "English"
+  ]
+}
+completed_at_utc=2026-07-10T17:59:47+00:00
+score": 11502.568328646747,
+  "score_display": "11,502.57",
+  "sorted_by_x_desc": [
+    "Telugu",
+    "Kannada",
+    "Hindi",
+    "English"
+  ]
+}
+completed_at_utc=2026-07-10T17:59:45+00:00

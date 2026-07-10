@@ -34,6 +34,7 @@ import unicodedata
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Counter, Dict, Iterable, List, Sequence, Tuple
 
@@ -127,11 +128,13 @@ def now_iso() -> str:
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
 
 
-def normalize_text(text: str) -> str:
+def normalize_text(text: str, remove_citation_markers: bool = True) -> str:
     text = html.unescape(text)
     text = unicodedata.normalize("NFC", text)
-    # Remove common citation artifacts while preserving useful punctuation and native scripts.
-    text = re.sub(r"\[[0-9a-zA-Z]+\]", " ", text)
+    # The cleaned-body corpus removes inline citation markers.  The rendered corpus
+    # deliberately keeps them because references/notes are training data there.
+    if remove_citation_markers:
+        text = re.sub(r"\[[0-9a-zA-Z]+\]", " ", text)
     text = re.sub(r"\{\{.*?\}\}", " ", text)
     text = text.replace("\u200b", "").replace("\ufeff", "")
     text = re.sub(r"[ \t\r\f\v]+", " ", text)
@@ -185,6 +188,86 @@ def fetch_wikipedia_extract(lang: Dict[str, object], timeout: int = 25) -> str:
     if not pages or "extract" not in pages[0]:
         raise RuntimeError(f"No extract returned for {lang['name']} / {lang['title']}")
     return clean_extract(pages[0]["extract"], lang["stop_headings"])
+
+
+class RenderedArticleTextParser(HTMLParser):
+    """Turn MediaWiki's parsed article HTML into newline-separated visible text.
+
+    `action=parse` includes material omitted by TextExtracts, notably infobox text,
+    figure/table captions, inline citation labels, and the Notes/References/footer
+    sections.  Scripts, styles, edit controls, and purely structural navigation are
+    omitted; this keeps the corpus focused on text shown in the article content.
+    """
+
+    BLOCK_TAGS = {"p", "div", "section", "li", "dt", "dd", "tr", "figcaption", "caption",
+                  "h1", "h2", "h3", "h4", "h5", "h6", "br", "blockquote"}
+    SKIP_TAGS = {"script", "style", "noscript", "svg", "math"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: List[str] = []
+        self.skip_depth = 0
+
+    def handle_starttag(self, tag: str, attrs: List[Tuple[str, str | None]]) -> None:
+        if tag in self.SKIP_TAGS:
+            self.skip_depth += 1
+            return
+        if self.skip_depth:
+            return
+        if tag == "img":
+            alt = dict(attrs).get("alt")
+            if alt:
+                self.parts.append(alt)
+        if tag in self.BLOCK_TAGS:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self.SKIP_TAGS and self.skip_depth:
+            self.skip_depth -= 1
+            return
+        if not self.skip_depth and tag in self.BLOCK_TAGS:
+            self.parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if not self.skip_depth:
+            self.parts.append(data)
+
+    def text(self) -> str:
+        raw = "".join(self.parts)
+        lines = [re.sub(r"\s+", " ", line).strip() for line in raw.splitlines()]
+        return "\n".join(line for line in lines if line)
+
+
+def fetch_wikipedia_rendered_article(lang: Dict[str, object], timeout: int = 25) -> str:
+    """Fetch visible rendered article text, including references and captions."""
+    params = {
+        "action": "parse",
+        "page": str(lang["title"]),
+        "prop": "text",
+        "redirects": "1",
+        "format": "json",
+        "formatversion": "2",
+    }
+    url = str(lang["api"]) + "?" + urllib.parse.urlencode(params)
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "IndiaBPEAssignmentWidget/1.0 (student project; contact: example@example.com)",
+            "Accept": "application/json",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    article_html = payload.get("parse", {}).get("text")
+    if not isinstance(article_html, str):
+        raise RuntimeError(f"No rendered article HTML returned for {lang['name']} / {lang['title']}")
+    parser = RenderedArticleTextParser()
+    parser.feed(article_html)
+    parser.close()
+    text = normalize_text(parser.text(), remove_citation_markers=False)
+    if not text:
+        raise RuntimeError(f"Rendered article text was empty for {lang['name']} / {lang['title']}")
+    return text
 
 
 def word_units(text: str) -> List[str]:
@@ -905,11 +988,17 @@ def run_selected_optimizer(
     optimizer: str,
     vocab_size: int,
     compare_baselines: bool = False,
+    constrained_config_names: Sequence[str] | None = None,
 ) -> Tuple[BPEModel, Dict[str, object]]:
     if optimizer == "adaptive_minimax":
         primary_model, primary_diag = train_adaptive_minimax_bpe(corpus, vocab_size=vocab_size, initial_units=INITIAL_UNITS)
     elif optimizer == "constrained_greedy":
-        primary_model, primary_diag = run_constrained_greedy_search(corpus, vocab_size=vocab_size, initial_units=INITIAL_UNITS)
+        primary_model, primary_diag = run_constrained_greedy_search(
+            corpus,
+            vocab_size=vocab_size,
+            initial_units=INITIAL_UNITS,
+            config_names=constrained_config_names,
+        )
     elif optimizer == "quota_search":
         primary_model, primary_diag = run_quota_search(corpus, vocab_size=vocab_size, initial_units=INITIAL_UNITS)
     else:  # pragma: no cover - argparse validates this path
@@ -966,6 +1055,7 @@ def run_constrained_greedy_search(
     vocab_size: int = DEFAULT_VOCAB_SIZE,
     initial_units: str = INITIAL_UNITS,
     english_max_x: float = 1.20,
+    config_names: Sequence[str] | None = None,
 ) -> Tuple[BPEModel, Dict[str, object]]:
     """Try a small set of objective-guided greedy configurations and choose the best valid one."""
     configs = [
@@ -1004,6 +1094,11 @@ def run_constrained_greedy_search(
         {"config_name": "strong_late_rescue_3000_b110", "english_boost": 110.0, "fairness_strength": 5.5, "worst_boost": 2.8, "rebuild_every": 10, "constraint_start_merge": 3000},
         {"config_name": "strong_late_rescue_3500_b130", "english_boost": 130.0, "fairness_strength": 5.2, "worst_boost": 2.6, "rebuild_every": 10, "constraint_start_merge": 3500},
     ]
+    if config_names:
+        wanted = set(config_names)
+        configs = [cfg for cfg in configs if str(cfg["config_name"]) in wanted]
+        if not configs:
+            raise ValueError(f"No constrained-greedy configurations matched: {', '.join(config_names)}")
     results: List[Tuple[BPEModel, Dict[str, object]]] = []
     print("Training objective-guided constrained BPE v3 candidates...", file=sys.stderr)
     for cfg in configs:
@@ -1820,6 +1915,8 @@ def build_data(
     optimizer: str = "adaptive_minimax",
     compare_baselines: bool = False,
     reuse_corpus_dir: Path | None = None,
+    corpus_mode: str = "cleaned_body",
+    constrained_config_names: Sequence[str] | None = None,
 ) -> Dict[str, object]:
     """Fetch real Wikipedia pages, train BPE, and write widget data.
 
@@ -1830,7 +1927,9 @@ def build_data(
     output_dir.mkdir(parents=True, exist_ok=True)
     corpus: Dict[str, str] = {}
     source_status: Dict[str, Dict[str, object]] = {}
-    build_mode = "live_wikipedia_full_articles"
+    if corpus_mode not in {"cleaned_body", "rendered_article"}:
+        raise ValueError(f"Unsupported corpus mode: {corpus_mode}")
+    build_mode = "live_wikipedia_full_articles" if corpus_mode == "cleaned_body" else "live_wikipedia_rendered_articles"
 
     for lang in LANGUAGES:
         code = str(lang["code"])
@@ -1849,11 +1948,15 @@ def build_data(
             build_mode = "offline_fallback_sample_not_for_submission"
         else:
             try:
-                text = fetch_wikipedia_extract(lang)
+                text = fetch_wikipedia_extract(lang) if corpus_mode == "cleaned_body" else fetch_wikipedia_rendered_article(lang)
                 wc = len(word_units(text))
                 if wc < 100:
                     raise RuntimeError(f"extract too short for {lang['name']}: {wc} word units")
-                status = {"source": "wikipedia_api_full_plain_text", "ok": True, "error": None}
+                status = {
+                    "source": "wikipedia_api_full_plain_text" if corpus_mode == "cleaned_body" else "wikipedia_api_rendered_article_html",
+                    "ok": True,
+                    "error": None,
+                }
             except Exception as exc:
                 raise RuntimeError(
                     f"Live Wikipedia fetch failed for {lang['name']} ({lang['url']}). "
@@ -1864,26 +1967,13 @@ def build_data(
         corpus[code] = text
         source_status[code] = status
 
-    # Split is only for the sanity diagnostic. The submitted tokenizer below is trained on full pages.
-    train_corpus: Dict[str, str] = {}
-    eval_corpus: Dict[str, str] = {}
-    split_stats: Dict[str, Dict[str, int]] = {}
-    for lang in LANGUAGES:
-        code = str(lang["code"])
-        train_text, eval_text = split_for_raw_diagnostic(corpus[code], train_fraction=train_fraction)
-        train_corpus[code] = train_text
-        eval_corpus[code] = eval_text
-        split_stats[code] = {
-            "train_word_units": len(word_units(train_text)),
-            "eval_word_units": len(word_units(eval_text)),
-            "full_word_units": len(word_units(corpus[code])),
-        }
-
+    # The model and all reported results use the complete Wikipedia corpus for every language.
     model, optimizer_diagnostics = run_selected_optimizer(
         corpus,
         optimizer=optimizer,
         vocab_size=vocab_size,
         compare_baselines=compare_baselines,
+        constrained_config_names=constrained_config_names,
     )
 
     token_freq_full: Counter[str] = collections.Counter()
@@ -1895,24 +1985,11 @@ def build_data(
     for lang in LANGUAGES:
         code = str(lang["code"])
         stats = language_stats(lang, corpus[code], model, source_status[code])
-        stats.update(split_stats[code])
         stats["corpus_sha256"] = sha256_text(corpus[code])
         stats["initial_unit_mode"] = INITIAL_UNITS
         per_language.append(stats)
 
     sorted_langs, max_x, min_x, delta, score, score_display = compute_score(per_language)
-
-    # Held-out diagnostic: separate model trained on first 80%, evaluated on last 20%, to reveal memorisation risk.
-    diagnostic_model = train_bpe([train_corpus[str(l["code"])] for l in LANGUAGES], vocab_size=vocab_size, initial_units=INITIAL_UNITS)
-    heldout_per_language: List[Dict[str, object]] = []
-    for lang in LANGUAGES:
-        code = str(lang["code"])
-        stats = language_stats(lang, eval_corpus[code], diagnostic_model, source_status[code])
-        stats.update(split_stats[code])
-        stats["corpus_sha256"] = sha256_text(eval_corpus[code])
-        stats["initial_unit_mode"] = INITIAL_UNITS
-        heldout_per_language.append(stats)
-    held_sorted, held_max, held_min, held_delta, held_score, held_score_display = compute_score(heldout_per_language)
 
     vocab_records = []
     for i, tok in enumerate(model.vocab):
@@ -1953,7 +2030,12 @@ def build_data(
         "build_mode": build_mode,
         "evaluation_mode": "assignment_full_article_text",
         "method": {
-            "corpus": "Live Wikipedia plain-text extracts for full India article body + headings; TextExtracts/plaintext removes tables and infoboxes, and the cleaner cuts reference/see-also/external-link sections by heading.",
+            "corpus": (
+                "Live Wikipedia plain-text extracts for full India article body + headings; TextExtracts/plaintext removes tables and infoboxes, and the cleaner cuts reference/see-also/external-link sections by heading."
+                if corpus_mode == "cleaned_body" else
+                "Live rendered Wikipedia article HTML converted to visible text. It retains article content including infobox/table text, captions, inline citations, Notes, References, Further reading, External links, and article footer/navigation text rendered inside the article. Scripts, styles, SVG/math markup, and edit controls are excluded."
+            ),
+            "corpus_mode": corpus_mode,
             "languages": [
                 {"code": l["code"], "language": l["name"], "wiki_title": l["title"], "source_url": l["url"]}
                 for l in LANGUAGES
@@ -1961,8 +2043,7 @@ def build_data(
             "initial_units": "Unicode grapheme/akshara-like clusters, not raw Unicode codepoints",
             "training_weighting": "Default adaptive minimax BPE: merges first reduce English X to <= 1.2. English is then excluded from merge scoring and the current highest-fertility Indian language receives the next merge priority. No text is deleted or sampled for the submitted score.",
             "optimization_strategy": "grapheme-cluster BPE + integer-ID word-frequency training + English-lock adaptive minimax merge selection",
-            "train_eval_split": "assignment metric uses full article text; held-out diagnostic separately trains on first 80% and evaluates on last 20%",
-            "why_holdout": "The held-out diagnostic is shown only as a sanity check. It helps detect whether a 10k BPE vocabulary is memorising article-specific whole words.",
+            "training_and_evaluation": "The tokenizer is trained and evaluated on the complete rendered Wikipedia article corpus for all four languages. No held-out corpus is created or retained.",
             "vocab_budget": f"{vocab_size} total tokens including {len(SPECIAL_TOKENS)} special tokens",
             "ratio_definition": "X = total BPE tokens after grapheme-cluster BPE encoding of the full cleaned article / whitespace word units in the same full cleaned article",
             "score_formula": "1000 / (max(X1..X4) - min(X1..X4))",
@@ -1985,30 +2066,17 @@ def build_data(
             "score_display": score_display,
             "sorted_by_x_desc": [x["language"] for x in sorted_langs],
         },
-        "heldout_diagnostic_summary": {
-            "max_x": held_max,
-            "min_x": held_min,
-            "delta_x": held_delta,
-            "score": held_score,
-            "score_display": held_score_display,
-            "sorted_by_x_desc": [x["language"] for x in held_sorted],
-        },
         "optimizer_diagnostics": optimizer_diagnostics,
         "quota_search_diagnostics": optimizer_diagnostics if optimizer == "quota_search" else None,
         "per_language": per_language,
         "full_page_per_language": per_language,
-        "heldout_diagnostic_per_language": heldout_per_language,
     }
 
     corpus_dir = output_dir / "corpus"
     corpus_dir.mkdir(exist_ok=True)
-    split_dir = output_dir / "splits"
-    split_dir.mkdir(exist_ok=True)
     for lang in LANGUAGES:
         code = str(lang["code"])
         (corpus_dir / f"{code}.txt").write_text(corpus[code], encoding="utf-8")
-        (split_dir / f"{code}.train.txt").write_text(train_corpus[code], encoding="utf-8")
-        (split_dir / f"{code}.eval.txt").write_text(eval_corpus[code], encoding="utf-8")
 
     (output_dir / "metrics.json").write_text(json.dumps(metrics_json, ensure_ascii=False, indent=2), encoding="utf-8")
     (output_dir / "tokenizer.json").write_text(json.dumps(tokenizer_json, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -2032,9 +2100,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--optimizer", choices=["adaptive_minimax", "constrained_greedy", "quota_search"], default="adaptive_minimax", help="Tokenizer optimization strategy")
     parser.add_argument("--compare-baselines", action="store_true", help="Also train constrained-greedy and quota-search baselines; select the valid model with the lowest maximum X.")
     parser.add_argument("--reuse-corpus-dir", type=Path, help="Read the four existing cleaned corpus files instead of fetching Wikipedia")
+    parser.add_argument("--corpus-mode", choices=["cleaned_body", "rendered_article"], default="cleaned_body", help="cleaned_body reproduces the prior corpus; rendered_article keeps visible article text including captions, notes, references, and footer sections")
+    parser.add_argument("--constrained-configs", help="Comma-separated constrained-greedy configuration names; use to run a named historical configuration reproducibly")
     args = parser.parse_args(argv)
 
-    metrics = build_data(Path(args.out), vocab_size=args.vocab_size, force_fallback=args.force_fallback, strict_live=args.strict_live, train_fraction=args.train_fraction, optimizer=args.optimizer, compare_baselines=args.compare_baselines, reuse_corpus_dir=args.reuse_corpus_dir)
+    constrained_config_names = [name.strip() for name in args.constrained_configs.split(",") if name.strip()] if args.constrained_configs else None
+    metrics = build_data(Path(args.out), vocab_size=args.vocab_size, force_fallback=args.force_fallback, strict_live=args.strict_live, train_fraction=args.train_fraction, optimizer=args.optimizer, compare_baselines=args.compare_baselines, reuse_corpus_dir=args.reuse_corpus_dir, corpus_mode=args.corpus_mode, constrained_config_names=constrained_config_names)
     print(json.dumps(metrics["summary"], ensure_ascii=False, indent=2))
     return 0
 
