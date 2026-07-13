@@ -1,5 +1,7 @@
 # India Wikipedia BPE Tokenizer Widget — Constrained Greedy v4 int-dict
 
+[ Work in Progress ] 
+
 This is the optimized implementation of the India Wikipedia tokenizer-fertility widget.
 
 ## What this version adds
