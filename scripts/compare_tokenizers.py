@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
 import tiktoken
+import regex
 from tokenizers import Tokenizer
 
 from build_data import BPEModel, LANGUAGES, SPECIAL_TOKENS, word_units
@@ -25,6 +26,7 @@ DEFAULT_CUSTOM_TOKENIZER = PROJECT_DIR / "public" / "data" / "tokenizer.json"
 DEFAULT_LLAMA_TOKENIZER = WORKSPACE_DIR / "tokenizer_llama.json"
 DEFAULT_GEMMA_TOKENIZER = WORKSPACE_DIR / "tokenizer_gemma_4-e4b.json"
 DEFAULT_OUT_DIR = PROJECT_DIR / "public" / "data" / "tokenizer-comparison"
+FAITHFUL_UNIT_RE = regex.compile(r"[\p{L}\p{M}\p{N}]+|[^\s\p{L}\p{M}\p{N}]")
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,7 @@ def load_custom_bpe(path: Path) -> TokenizerAdapter:
         vocab=[str(record["token"]) for record in data["vocab"]],
         merges=[(str(row["left"]), str(row["right"]), str(row["token"])) for row in data["merges"]],
         initial_units=str(data.get("initial_unit_mode", "grapheme")),
+        cross_word_merges=bool(data.get("cross_word_merges", False)),
     )
     return TokenizerAdapter(
         name="custom_bpe",
@@ -98,12 +101,18 @@ def require_files(paths: Iterable[Path]) -> None:
         raise FileNotFoundError("Required input file(s) not found:\n" + "\n".join(missing))
 
 
+def faithful_units(text: str) -> int:
+    """Count the lexical-and-visible-punctuation units used by the reference trainer."""
+    return len(FAITHFUL_UNIT_RE.findall(text))
+
+
 def comparison_rows(corpus_dir: Path, adapters: Sequence[TokenizerAdapter]) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     for language in LANGUAGES:
         code = str(language["code"])
         text = (corpus_dir / f"{code}.txt").read_text(encoding="utf-8")
         word_count = len(word_units(text))
+        faithful_unit_count = faithful_units(text)
         for adapter in adapters:
             tokens = adapter.encode(text)
             unk_count = adapter.count_unk(tokens) if adapter.count_unk else None
@@ -117,9 +126,12 @@ def comparison_rows(corpus_dir: Path, adapters: Sequence[TokenizerAdapter]) -> l
                     "language": language["name"],
                     "corpus_file": f"{code}.txt",
                     "word_units": word_count,
+                    "faithful_units": faithful_unit_count,
                     "token_count": token_count,
                     "fertility": (token_count / word_count) if word_count else 0.0,
                     "fertility_rounded": round((token_count / word_count) if word_count else 0.0, 4),
+                    "faithful_unit_fertility": (token_count / faithful_unit_count) if faithful_unit_count else 0.0,
+                    "faithful_unit_fertility_rounded": round((token_count / faithful_unit_count) if faithful_unit_count else 0.0, 4),
                     "unk_supported": adapter.unk_supported,
                     "unk_token": adapter.unk_token,
                     "unk_count": unk_count,
@@ -135,6 +147,7 @@ def write_reports(output_dir: Path, rows: list[dict[str, object]], inputs: dict[
         "generated_at_utc": datetime.now(UTC).isoformat(),
         "definition": {
             "fertility": "token_count / whitespace word units in the same cleaned page",
+            "faithful_unit_fertility": "token_count / contiguous Unicode letter/mark/number runs plus each visible non-space punctuation or symbol character",
             "unknown_tokens": "has_unk is null when the tokenizer has no explicit UNK token; otherwise it reports whether that page emitted one or more UNK tokens.",
             "special_tokens": "Hugging Face tokenizer post-processing is disabled, so automatic BOS/EOS tokens are excluded from page counts.",
         },

@@ -42,6 +42,7 @@ SPECIAL_TOKENS = ["<pad>", "<unk>", "<bos>", "<eos>"]
 WORD_BOUNDARY = "▁"
 DEFAULT_VOCAB_SIZE = 10_000
 INITIAL_UNITS = "grapheme"
+SENTENCE_SPLIT_REGEX = re.compile(r"([^.!?।॥\n]+[.!?।॥]?)")
 
 LANGUAGES = [
     {
@@ -364,6 +365,16 @@ def initial_symbols_for_word(word: str, mode: str = INITIAL_UNITS) -> Tuple[str,
     return tuple([WORD_BOUNDARY] + initial_units_for_word(word, mode=mode))
 
 
+def split_sentences(text: str) -> List[str]:
+    """Split text without allowing a BPE sequence to cross sentence delimiters."""
+    return [match.group(0) for match in SENTENCE_SPLIT_REGEX.finditer(text) if match.group(0).strip()]
+
+
+def initial_symbols_for_sentence(sentence: str, mode: str = INITIAL_UNITS) -> Tuple[str, ...]:
+    """Flatten word pieces so a later BPE stage may merge across whitespace boundaries."""
+    return tuple(symbol for word in word_units(sentence) for symbol in initial_symbols_for_word(word, mode=mode))
+
+
 def merge_symbols(symbols: Sequence[str], pair: Tuple[str, str], merged: str) -> Tuple[str, ...]:
     out: List[str] = []
     i = 0
@@ -392,6 +403,7 @@ class BPEModel:
     vocab: List[str]
     merges: List[Tuple[str, str, str]]
     initial_units: str = INITIAL_UNITS
+    cross_word_merges: bool = False
 
     def merge_ranks(self) -> Dict[Tuple[str, str], Tuple[int, str]]:
         return {(a, b): (i, merged) for i, (a, b, merged) in enumerate(self.merges)}
@@ -419,9 +431,27 @@ class BPEModel:
     def encode_word(self, word: str) -> List[str]:
         return self.encode_word_with_ranks(word, self.merge_ranks())
 
+    def encode_symbols_with_ranks(self, symbols: Sequence[str], ranks: Dict[Tuple[str, str], Tuple[int, str]]) -> List[str]:
+        symbols = list(symbols)
+        while True:
+            best_idx = -1
+            best_rank = math.inf
+            best_merged = None
+            for i in range(len(symbols) - 1):
+                found = ranks.get((symbols[i], symbols[i + 1]))
+                if found is not None and found[0] < best_rank:
+                    best_idx, best_rank, best_merged = i, found[0], found[1]
+            if best_idx < 0 or best_merged is None:
+                return symbols
+            symbols = symbols[:best_idx] + [best_merged] + symbols[best_idx + 2 :]
+
     def encode_text(self, text: str) -> List[str]:
         encoded: List[str] = []
         ranks = self.merge_ranks()
+        if self.cross_word_merges:
+            for sentence in split_sentences(text):
+                encoded.extend(self.encode_symbols_with_ranks(initial_symbols_for_sentence(sentence, self.initial_units), ranks))
+            return encoded
         cache: Dict[str, List[str]] = {}
         for word in word_units(text):
             pieces = cache.get(word)
@@ -992,6 +1022,8 @@ def run_selected_optimizer(
 ) -> Tuple[BPEModel, Dict[str, object]]:
     if optimizer == "adaptive_minimax":
         primary_model, primary_diag = train_adaptive_minimax_bpe(corpus, vocab_size=vocab_size, initial_units=INITIAL_UNITS)
+    elif optimizer == "sentence_stage":
+        raise ValueError("sentence_stage is initialized from a tokenizer seed in build_data")
     elif optimizer == "constrained_greedy":
         primary_model, primary_diag = run_constrained_greedy_search(
             corpus,
@@ -1906,6 +1938,119 @@ def train_objective_guided_bpe(
     return model, diagnostics
 
 
+def train_sentence_stage_from_seed_bpe(
+    corpus_by_code: Dict[str, str],
+    seed_tokenizer_path: Path,
+    vocab_size: int = DEFAULT_VOCAB_SIZE,
+    initial_units: str = INITIAL_UNITS,
+    retained_stage1_merges: int = 6_000,
+) -> Tuple[BPEModel, Dict[str, object]]:
+    """Replace a suffix of a strict-10k word-BPE seed with sentence-only merges."""
+    seed_data = json.loads(seed_tokenizer_path.read_text(encoding="utf-8"))
+    seed_vocab = [str(record["token"]) for record in seed_data["vocab"]]
+    seed_merges = [(str(row["left"]), str(row["right"]), str(row["token"])) for row in seed_data["merges"]]
+    if len(seed_vocab) != vocab_size:
+        raise ValueError(f"Seed vocabulary must have exactly {vocab_size} entries")
+    if not 0 < retained_stage1_merges < len(seed_merges):
+        raise ValueError(f"retained_stage1_merges must be between 1 and {len(seed_merges) - 1}")
+    base_count = len(seed_vocab) - len(seed_merges)
+    vocab = seed_vocab[:base_count] + [merged for _, _, merged in seed_merges[:retained_stage1_merges]]
+    seen_vocab = set(vocab)
+    used_merge_names = set(vocab)
+    merges: List[Tuple[str, str, str]] = list(seed_merges[:retained_stage1_merges])
+
+    def train_stage(sequence_counts: Counter[Tuple[str, ...]], target_vocab_size: int) -> None:
+        pair_counts: Counter[Tuple[str, str]] = collections.Counter()
+        pair_to_sequences: Dict[Tuple[str, str], set[Tuple[str, ...]]] = collections.defaultdict(set)
+        sequence_pairs: Dict[Tuple[str, ...], Counter[Tuple[str, str]]] = {}
+        for sequence, freq in sequence_counts.items():
+            counts = pair_counter(sequence)
+            sequence_pairs[sequence] = counts
+            for pair, count in counts.items():
+                pair_counts[pair] += count * freq
+                pair_to_sequences[pair].add(sequence)
+
+        heap: List[Tuple[int, Tuple[str, str]]] = [(-count, pair) for pair, count in pair_counts.items() if count > 0]
+        heapq.heapify(heap)
+
+        while len(vocab) < target_vocab_size:
+            while heap:
+                neg_count, pair = heapq.heappop(heap)
+                if pair_counts.get(pair, 0) == -neg_count:
+                    break
+            else:
+                return
+            affected = list(pair_to_sequences[pair])
+            if not affected:
+                pair_counts[pair] = 0
+                continue
+            left, right = pair
+            merged = left + right
+            if merged in used_merge_names:
+                suffix = 2
+                candidate = f"{merged}⟨{suffix}⟩"
+                while candidate in used_merge_names:
+                    suffix += 1
+                    candidate = f"{merged}⟨{suffix}⟩"
+                merged = candidate
+            vocab.append(merged)
+            seen_vocab.add(merged)
+            used_merge_names.add(merged)
+            merges.append((left, right, merged))
+
+            touched_pairs: set[Tuple[str, str]] = set()
+            for old_sequence in affected:
+                if pair not in sequence_pairs[old_sequence]:
+                    continue
+                freq = sequence_counts.pop(old_sequence)
+                old_counts = sequence_pairs.pop(old_sequence)
+                for old_pair, count in old_counts.items():
+                    pair_counts[old_pair] -= count * freq
+                    pair_to_sequences[old_pair].discard(old_sequence)
+                    touched_pairs.add(old_pair)
+                new_sequence = merge_symbols(old_sequence, pair, merged)
+                sequence_counts[new_sequence] += freq
+                new_counts = pair_counter(new_sequence)
+                sequence_pairs[new_sequence] = new_counts
+                for new_pair, count in new_counts.items():
+                    pair_counts[new_pair] += count * freq
+                    pair_to_sequences[new_pair].add(new_sequence)
+                    touched_pairs.add(new_pair)
+            for touched_pair in touched_pairs:
+                count = pair_counts.get(touched_pair, 0)
+                if count > 0:
+                    heapq.heappush(heap, (-count, touched_pair))
+
+    stage1_model = BPEModel(list(SPECIAL_TOKENS), list(vocab), list(merges), initial_units)
+    sentence_counts: Counter[Tuple[str, ...]] = collections.Counter()
+    stage1_ranks = stage1_model.merge_ranks()
+    for sentence in split_sentences(corpus_by_code["en"]):
+        sequence = tuple(stage1_model.encode_symbols_with_ranks(initial_symbols_for_sentence(sentence, initial_units), stage1_ranks))
+        if sequence:
+            sentence_counts[sequence] += 1
+    train_stage(sentence_counts, vocab_size)
+
+    model = BPEModel(list(SPECIAL_TOKENS), vocab, merges, initial_units, cross_word_merges=True)
+    xs = {code: fertility_for_model(model, corpus_by_code[code])[2] for code in LANG_CODE_ORDER}
+    max_x, min_x, score = score_from_x(xs)
+    return model, {
+        "strategy": "grapheme_cluster_two_stage_sentence_bpe",
+        "config_name": "balanced_constraint_prefix_then_sentence_internal",
+        "english_constraint_x_le_1_2": bool(xs["en"] <= 1.2),
+        "cross_word_merges": True,
+        "sentence_boundary_policy": "merges may cross whitespace inside a sentence but never cross . ! ? । ॥ or newline",
+        "seed_tokenizer": str(seed_tokenizer_path),
+        "base_symbol_count": base_count - len(SPECIAL_TOKENS),
+        "stage1_merge_count": retained_stage1_merges,
+        "stage2_merge_count": len(merges) - retained_stage1_merges,
+        "merge_count": len(merges),
+        "selected_x_by_language": {LANG_NAME_BY_CODE[code]: float(xs[code]) for code in LANG_CODE_ORDER},
+        "selected_max_x": float(max_x),
+        "selected_delta_x": float(max_x - min_x),
+        "selected_score": score,
+    }
+
+
 def build_data(
     output_dir: Path,
     vocab_size: int = DEFAULT_VOCAB_SIZE,
@@ -1917,6 +2062,8 @@ def build_data(
     reuse_corpus_dir: Path | None = None,
     corpus_mode: str = "cleaned_body",
     constrained_config_names: Sequence[str] | None = None,
+    stage1_tokenizer: Path | None = None,
+    retained_stage1_merges: int = 6_000,
 ) -> Dict[str, object]:
     """Fetch real Wikipedia pages, train BPE, and write widget data.
 
@@ -1968,13 +2115,20 @@ def build_data(
         source_status[code] = status
 
     # The model and all reported results use the complete Wikipedia corpus for every language.
-    model, optimizer_diagnostics = run_selected_optimizer(
-        corpus,
-        optimizer=optimizer,
-        vocab_size=vocab_size,
-        compare_baselines=compare_baselines,
-        constrained_config_names=constrained_config_names,
-    )
+    if optimizer == "sentence_stage":
+        if stage1_tokenizer is None:
+            raise ValueError("sentence_stage requires --stage1-tokenizer")
+        model, optimizer_diagnostics = train_sentence_stage_from_seed_bpe(
+            corpus, stage1_tokenizer, vocab_size, INITIAL_UNITS, retained_stage1_merges
+        )
+    else:
+        model, optimizer_diagnostics = run_selected_optimizer(
+            corpus,
+            optimizer=optimizer,
+            vocab_size=vocab_size,
+            compare_baselines=compare_baselines,
+            constrained_config_names=constrained_config_names,
+        )
 
     token_freq_full: Counter[str] = collections.Counter()
     for lang in LANGUAGES:
@@ -2008,9 +2162,14 @@ def build_data(
         )
 
     tokenizer_json = {
-        "tokenizer_type": "word_boundary_bpe",
+        "tokenizer_type": "sentence_internal_bpe" if model.cross_word_merges else "word_boundary_bpe",
         "initial_unit_mode": INITIAL_UNITS,
-        "segmentation_description": "Words are split on whitespace. Each word begins with ▁ and is then split into Unicode grapheme/akshara-like clusters before BPE merges are applied.",
+        "cross_word_merges": model.cross_word_merges,
+        "segmentation_description": (
+            "Text is split into sentences at . ! ? । ॥ or newline. Each word begins with ▁ and is split into Unicode grapheme/akshara-like clusters; BPE merges may cross whitespace within a sentence."
+            if model.cross_word_merges else
+            "Words are split on whitespace. Each word begins with ▁ and is then split into Unicode grapheme/akshara-like clusters before BPE merges are applied."
+        ),
         "description": "Shared grapheme-cluster BPE tokenizer trained on full India Wikipedia articles in English, Hindi, Telugu, and Kannada. The default adaptive minimax optimizer reaches English X <= 1.2, then excludes English from merge scoring and targets the current highest-fertility Indian language.",
         "optimization": optimizer_diagnostics,
         "vocab_size_requested": vocab_size,
@@ -2097,15 +2256,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--force-fallback", action="store_true", help="Debug only: use embedded sample text. Do not use for submission.")
     parser.add_argument("--strict-live", action="store_true", default=True, help="Default: fail if live Wikipedia fetch fails; kept for compatibility.")
     parser.add_argument("--train-fraction", type=float, default=0.80, help="Fraction of each article used to train raw baseline BPE before held-out evaluation")
-    parser.add_argument("--optimizer", choices=["adaptive_minimax", "constrained_greedy", "quota_search"], default="adaptive_minimax", help="Tokenizer optimization strategy")
+    parser.add_argument("--optimizer", choices=["adaptive_minimax", "sentence_stage", "constrained_greedy", "quota_search"], default="adaptive_minimax", help="Tokenizer optimization strategy")
     parser.add_argument("--compare-baselines", action="store_true", help="Also train constrained-greedy and quota-search baselines; select the valid model with the lowest maximum X.")
     parser.add_argument("--reuse-corpus-dir", type=Path, help="Read the four existing cleaned corpus files instead of fetching Wikipedia")
     parser.add_argument("--corpus-mode", choices=["cleaned_body", "rendered_article"], default="cleaned_body", help="cleaned_body reproduces the prior corpus; rendered_article keeps visible article text including captions, notes, references, and footer sections")
     parser.add_argument("--constrained-configs", help="Comma-separated constrained-greedy configuration names; use to run a named historical configuration reproducibly")
+    parser.add_argument("--stage1-tokenizer", type=Path, help="Strict-10k Stage-1 tokenizer for sentence_stage")
+    parser.add_argument("--retained-stage1-merges", type=int, default=6_000, help="Number of Stage-1 merge rules retained before sentence-stage replacement")
     args = parser.parse_args(argv)
 
     constrained_config_names = [name.strip() for name in args.constrained_configs.split(",") if name.strip()] if args.constrained_configs else None
-    metrics = build_data(Path(args.out), vocab_size=args.vocab_size, force_fallback=args.force_fallback, strict_live=args.strict_live, train_fraction=args.train_fraction, optimizer=args.optimizer, compare_baselines=args.compare_baselines, reuse_corpus_dir=args.reuse_corpus_dir, corpus_mode=args.corpus_mode, constrained_config_names=constrained_config_names)
+    metrics = build_data(Path(args.out), vocab_size=args.vocab_size, force_fallback=args.force_fallback, strict_live=args.strict_live, train_fraction=args.train_fraction, optimizer=args.optimizer, compare_baselines=args.compare_baselines, reuse_corpus_dir=args.reuse_corpus_dir, corpus_mode=args.corpus_mode, constrained_config_names=constrained_config_names, stage1_tokenizer=args.stage1_tokenizer, retained_stage1_merges=args.retained_stage1_merges)
     print(json.dumps(metrics["summary"], ensure_ascii=False, indent=2))
     return 0
 

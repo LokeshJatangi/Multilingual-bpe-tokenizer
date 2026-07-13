@@ -41,6 +41,11 @@ CONSTRAINED_CONFIGS = [
     "targeted_rescue_4200_b120", "targeted_rescue_4500_b140", "strong_late_rescue_2500_b90",
     "strong_late_rescue_3000_b110", "strong_late_rescue_3500_b130",
 ]
+SENTENCE_STAGE_CONFIGS = {
+    # Preserve the strongest prefix of the prior balanced word-BPE model, then
+    # replace its tail with sentence-internal (cross-whitespace) merges.
+    "balanced_sentence_stage_6000": {"seed_experiment": "balanced_constraint", "retained_stage1_merges": 6000},
+}
 
 
 def now() -> str:
@@ -48,8 +53,17 @@ def now() -> str:
 
 
 def run_one(root: Path, corpus_dir: Path, experiment: str, overwrite: bool) -> dict[str, object]:
+    stage1_tokenizer = None
+    retained_stage1_merges = 6_000
     if experiment == "adaptive_minimax":
         optimizer, names = "adaptive_minimax", None
+    elif experiment in SENTENCE_STAGE_CONFIGS:
+        optimizer, names = "sentence_stage", None
+        config = SENTENCE_STAGE_CONFIGS[experiment]
+        stage1_tokenizer = root / str(config["seed_experiment"]) / "tokenizer.json"
+        retained_stage1_merges = int(config["retained_stage1_merges"])
+        if not stage1_tokenizer.is_file():
+            raise RuntimeError(f"Sentence-stage seed tokenizer is missing: {stage1_tokenizer}")
     elif experiment in CONSTRAINED_CONFIGS:
         optimizer, names = "constrained_greedy", [experiment]
     else:
@@ -67,6 +81,9 @@ def run_one(root: Path, corpus_dir: Path, experiment: str, overwrite: bool) -> d
         print("corpus=complete rendered Wikipedia article corpus; no held-out split")
         print(f"optimizer={optimizer}")
         print(f"constrained_configs={names}")
+        if stage1_tokenizer is not None:
+            print(f"stage1_tokenizer={stage1_tokenizer}")
+            print(f"retained_stage1_merges={retained_stage1_merges}")
         try:
             metrics = build_data(
                 out,
@@ -75,6 +92,8 @@ def run_one(root: Path, corpus_dir: Path, experiment: str, overwrite: bool) -> d
                 reuse_corpus_dir=corpus_dir,
                 corpus_mode="rendered_article",
                 constrained_config_names=names,
+                stage1_tokenizer=stage1_tokenizer,
+                retained_stage1_merges=retained_stage1_merges,
             )
             adapters = [
                 load_custom_bpe(out / "tokenizer.json"),
@@ -107,10 +126,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--corpus-dir", type=Path, default=DEFAULT_CORPUS)
-    parser.add_argument("--experiment", choices=["all", "adaptive_minimax", *CONSTRAINED_CONFIGS], default="all")
+    parser.add_argument("--experiment", choices=["all", "adaptive_minimax", *CONSTRAINED_CONFIGS, *SENTENCE_STAGE_CONFIGS], default="all")
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args()
-    experiments = ["adaptive_minimax", *CONSTRAINED_CONFIGS] if args.experiment == "all" else [args.experiment]
+    experiments = ["adaptive_minimax", *CONSTRAINED_CONFIGS, *SENTENCE_STAGE_CONFIGS] if args.experiment == "all" else [args.experiment]
     args.root.mkdir(parents=True, exist_ok=True)
     results = []
     for experiment in experiments:
