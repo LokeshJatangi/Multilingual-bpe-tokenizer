@@ -1,0 +1,32 @@
+{
+  "score_metric": "faithful_unit",
+  "round_trip_valid": true,
+  "round_trip_sample": "https://hi.wikipedia.org/wiki/भारत#cite_ref-1",
+  "rows": {
+    "en": {
+      "tokens": 115497,
+      "faithful_units": 186367,
+      "ratio": 0.6197288146506624
+    },
+    "hi": {
+      "tokens": 56522,
+      "faithful_units": 88359,
+      "ratio": 0.6396858271370206
+    },
+    "te": {
+      "tokens": 22336,
+      "faithful_units": 36292,
+      "ratio": 0.6154524413093795
+    },
+    "kn": {
+      "tokens": 7584,
+      "faithful_units": 12293,
+      "ratio": 0.6169364679085658
+    }
+  },
+  "spread": 0.02423338582764112,
+  "raw_score": 41265.38516377594,
+  "hindi_exp1_penalty_factor": 1.0,
+  "score": 41265.38516377594,
+  "failure_detail": null
+}

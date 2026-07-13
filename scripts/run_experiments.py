@@ -52,7 +52,7 @@ def now() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
-def run_one(root: Path, corpus_dir: Path, experiment: str, overwrite: bool) -> dict[str, object]:
+def run_one(root: Path, corpus_dir: Path, experiment: str, overwrite: bool, score_metric: str = "whitespace_word") -> dict[str, object]:
     stage1_tokenizer = None
     retained_stage1_merges = 6_000
     if experiment == "adaptive_minimax":
@@ -80,6 +80,7 @@ def run_one(root: Path, corpus_dir: Path, experiment: str, overwrite: bool) -> d
         print(f"started_at_utc={now()}")
         print("corpus=complete rendered Wikipedia article corpus; no held-out split")
         print(f"optimizer={optimizer}")
+        print(f"score_metric={score_metric}")
         print(f"constrained_configs={names}")
         if stage1_tokenizer is not None:
             print(f"stage1_tokenizer={stage1_tokenizer}")
@@ -94,6 +95,7 @@ def run_one(root: Path, corpus_dir: Path, experiment: str, overwrite: bool) -> d
                 constrained_config_names=names,
                 stage1_tokenizer=stage1_tokenizer,
                 retained_stage1_merges=retained_stage1_merges,
+                score_metric=score_metric,
             )
             adapters = [
                 load_custom_bpe(out / "tokenizer.json"),
@@ -128,12 +130,13 @@ def main() -> int:
     parser.add_argument("--corpus-dir", type=Path, default=DEFAULT_CORPUS)
     parser.add_argument("--experiment", choices=["all", "adaptive_minimax", *CONSTRAINED_CONFIGS, *SENTENCE_STAGE_CONFIGS], default="all")
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument("--score-metric", choices=["whitespace_word", "faithful_unit"], default="whitespace_word")
     args = parser.parse_args()
     experiments = ["adaptive_minimax", *CONSTRAINED_CONFIGS, *SENTENCE_STAGE_CONFIGS] if args.experiment == "all" else [args.experiment]
     args.root.mkdir(parents=True, exist_ok=True)
     results = []
     for experiment in experiments:
-        results.append(run_one(args.root, args.corpus_dir, experiment, args.overwrite))
+        results.append(run_one(args.root, args.corpus_dir, experiment, args.overwrite, args.score_metric))
         (args.root / "manifest.json").write_text(
             json.dumps({"updated_at_utc": now(), "vocab_size": 10_000, "corpus": str(args.corpus_dir), "results": results}, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",

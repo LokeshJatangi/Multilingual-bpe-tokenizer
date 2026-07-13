@@ -277,6 +277,32 @@ def word_units(text: str) -> List[str]:
     return [w for w in re.split(r"\s+", text.strip()) if w]
 
 
+def faithful_unit_count(text: str) -> int:
+    """Count lexical runs and visible punctuation/symbols, matching the reference corpus tool."""
+    count = 0
+    in_lexical_run = False
+    for ch in text:
+        category = unicodedata.category(ch)
+        is_lexical = category[0] in {"L", "M", "N"}
+        if is_lexical:
+            if not in_lexical_run:
+                count += 1
+                in_lexical_run = True
+        else:
+            in_lexical_run = False
+            if not ch.isspace():
+                count += 1
+    return count
+
+
+def metric_unit_count(text: str, metric: str) -> int:
+    if metric == "whitespace_word":
+        return len(word_units(text))
+    if metric == "faithful_unit":
+        return faithful_unit_count(text)
+    raise ValueError(f"Unsupported evaluation metric: {metric}")
+
+
 def split_for_raw_diagnostic(text: str, train_fraction: float = 0.80) -> Tuple[str, str]:
     """Chronological paragraph/line split: train on earlier text, evaluate on unseen later text.
 
@@ -825,12 +851,13 @@ def train_adaptive_minimax_bpe(
     english_max_x: float = 1.20,
     english_rebuild_every: int = 12,
     post_lock_rebuild_every: int = 1,
+    score_metric: str = "whitespace_word",
 ) -> Tuple[BPEModel, Dict[str, object]]:
-    """Train BPE in two phases: satisfy English, then reduce the current worst Indian X."""
+    """Train BPE in two phases: lock English, then reduce the global maximum X."""
     lang_codes = list(LANG_CODE_ORDER)
     n_langs = len(lang_codes)
     english_idx = LANG_INDEX_BY_CODE["en"]
-    word_unit_counts = {code: len(word_units(corpus_by_code[code])) for code in lang_codes}
+    word_unit_counts = {code: metric_unit_count(corpus_by_code[code], score_metric) for code in lang_codes}
     word_counts_by_code = {
         code: collections.Counter(word_units(corpus_by_code[code])) for code in lang_codes
     }
@@ -878,9 +905,10 @@ def train_adaptive_minimax_bpe(
     def active_target(xs: Dict[str, float]) -> Tuple[str, str]:
         if xs["en"] > english_max_x:
             return "english_constraint", "en"
-        # English is deliberately absent from this phase. Ties are stable and the next
-        # merge can immediately switch the target after the current maximum is reduced.
-        target = max((code for code in lang_codes if code != "en"), key=lambda code: (xs[code], code))
+        # After the initial English lock, always reduce the global maximum. English is
+        # eligible again if it becomes the highest X; otherwise excluding it would widen
+        # the final max-minus-min gap.
+        target = max(lang_codes, key=lambda code: (xs[code], code))
         return "minimax", target
 
     def rebuild_heap(target_idx: int) -> List[Tuple[float, int, Tuple[int, int]]]:
@@ -890,8 +918,8 @@ def train_adaptive_minimax_bpe(
             target_reduction = counts[target_idx]
             if target_reduction <= 0:
                 continue
-            # English is not part of this score after lock; only the active worst language
-            # determines whether a merge is useful.
+            # In Stage 2 the active global-maximum language determines whether a merge is
+            # useful, including English if English becomes the maximum again.
             heap.append((-(target_reduction / denom), -sum(counts), pair))
         heapq.heapify(heap)
         return heap
@@ -989,7 +1017,8 @@ def train_adaptive_minimax_bpe(
     model = BPEModel(specials=list(SPECIAL_TOKENS), vocab=vocab, merges=merges, initial_units=initial_units)
     diagnostics = {
         "strategy": "grapheme_cluster_adaptive_minimax_bpe",
-        "config_name": "english_lock_then_active_worst_language",
+        "config_name": "english_lock_then_global_max_language",
+        "score_unit_metric": score_metric,
         "english_max_x_constraint": english_max_x,
         "english_constraint_pass": bool(final_x["en"] <= english_max_x),
         "english_lock_merge": english_lock_merge,
@@ -1008,7 +1037,7 @@ def train_adaptive_minimax_bpe(
         "target_history": target_history,
         "token_reduction_by_language": {LANG_NAME_BY_CODE[c]: int(reduction_by_language[c]) for c in lang_codes},
         "elapsed_seconds": round(time.time() - start_time, 3),
-        "explanation": "Merges first reduce English fertility until X <= 1.2. Afterwards English is excluded from scoring and each merge targets the currently highest-fertility Indian language.",
+        "explanation": "Stage 1 reduces English fertility until X <= 1.2. Stage 2 repeatedly targets the globally highest-fertility language, including English whenever it becomes the maximum, to reduce max(X)-min(X).",
     }
     return model, diagnostics
 
@@ -1019,9 +1048,21 @@ def run_selected_optimizer(
     vocab_size: int,
     compare_baselines: bool = False,
     constrained_config_names: Sequence[str] | None = None,
+    score_metric: str = "whitespace_word",
 ) -> Tuple[BPEModel, Dict[str, object]]:
     if optimizer == "adaptive_minimax":
-        primary_model, primary_diag = train_adaptive_minimax_bpe(corpus, vocab_size=vocab_size, initial_units=INITIAL_UNITS)
+        # Faithful-unit scoring can enter the minimax phase much earlier. Rebuilding its
+        # complete candidate heap after each target change is needlessly expensive; Stage
+        # 2 therefore applies a substantial batch to the current highest non-English X
+        # before reassessing the gap.
+        post_lock_rebuild_every = 256 if score_metric == "faithful_unit" else 1
+        primary_model, primary_diag = train_adaptive_minimax_bpe(
+            corpus,
+            vocab_size=vocab_size,
+            initial_units=INITIAL_UNITS,
+            score_metric=score_metric,
+            post_lock_rebuild_every=post_lock_rebuild_every,
+        )
     elif optimizer == "sentence_stage":
         raise ValueError("sentence_stage is initialized from a tokenizer seed in build_data")
     elif optimizer == "constrained_greedy":
@@ -1044,7 +1085,7 @@ def run_selected_optimizer(
 
     evaluated = []
     for model, diagnostics in candidates:
-        xs = {code: fertility_for_model(model, corpus[code])[2] for code in LANG_CODE_ORDER}
+        xs = {code: fertility_for_model(model, corpus[code], score_metric)[2] for code in LANG_CODE_ORDER}
         max_x, min_x, score = score_from_x(xs)
         evaluated.append((model, diagnostics, xs, max_x, min_x, score))
 
@@ -1246,12 +1287,11 @@ def combine_quota_models(
     return BPEModel(specials=list(SPECIAL_TOKENS), vocab=vocab, merges=merges, initial_units=INITIAL_UNITS)
 
 
-def fertility_for_model(model: BPEModel, text: str) -> Tuple[int, int, float]:
-    words = word_units(text)
-    n_words = len(words)
+def fertility_for_model(model: BPEModel, text: str, metric: str = "whitespace_word") -> Tuple[int, int, float]:
+    n_units = metric_unit_count(text, metric)
     n_tokens = len(model.encode_text(text))
-    x = (n_tokens / n_words) if n_words else 0.0
-    return n_tokens, n_words, x
+    x = (n_tokens / n_units) if n_units else 0.0
+    return n_tokens, n_units, x
 
 
 def make_range(lo: int, hi: int, step: int) -> List[int]:
@@ -1467,8 +1507,10 @@ def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def language_stats(lang: Dict[str, object], text: str, model: BPEModel, source_status: Dict[str, object]) -> Dict[str, object]:
+def language_stats(lang: Dict[str, object], text: str, model: BPEModel, source_status: Dict[str, object], metric: str = "whitespace_word") -> Dict[str, object]:
     words = word_units(text)
+    faithful_units = faithful_unit_count(text)
+    metric_units = metric_unit_count(text, metric)
     encoded = model.encode_text(text)
     char_tokens = initial_baseline_tokens(text, mode=model.initial_units)
     return {
@@ -1477,16 +1519,19 @@ def language_stats(lang: Dict[str, object], text: str, model: BPEModel, source_s
         "wiki_title": lang["title"],
         "source_url": lang["url"],
         "word_units": len(words),
+        "faithful_units": faithful_units,
+        "score_units": metric_units,
+        "score_unit_metric": metric,
         "unique_word_types": len(set(words)),
         "bpe_tokens": len(encoded),
         "unique_bpe_tokens_used": len(set(encoded)),
         "characters": len(text),
         "initial_baseline_tokens": char_tokens,
-        "initial_baseline_x": (char_tokens / len(words)) if words else 0.0,
+        "initial_baseline_x": (char_tokens / metric_units) if metric_units else 0.0,
         "char_baseline_tokens": char_tokens,
-        "char_baseline_x": (char_tokens / len(words)) if words else 0.0,
-        "fertility_x": (len(encoded) / len(words)) if words else 0.0,
-        "fertility_x_rounded": round((len(encoded) / len(words)) if words else 0.0, 4),
+        "char_baseline_x": (char_tokens / metric_units) if metric_units else 0.0,
+        "fertility_x": (len(encoded) / metric_units) if metric_units else 0.0,
+        "fertility_x_rounded": round((len(encoded) / metric_units) if metric_units else 0.0, 4),
         "source_status": source_status,
     }
 
@@ -2064,6 +2109,7 @@ def build_data(
     constrained_config_names: Sequence[str] | None = None,
     stage1_tokenizer: Path | None = None,
     retained_stage1_merges: int = 6_000,
+    score_metric: str = "whitespace_word",
 ) -> Dict[str, object]:
     """Fetch real Wikipedia pages, train BPE, and write widget data.
 
@@ -2076,6 +2122,8 @@ def build_data(
     source_status: Dict[str, Dict[str, object]] = {}
     if corpus_mode not in {"cleaned_body", "rendered_article"}:
         raise ValueError(f"Unsupported corpus mode: {corpus_mode}")
+    if score_metric not in {"whitespace_word", "faithful_unit"}:
+        raise ValueError(f"Unsupported evaluation metric: {score_metric}")
     build_mode = "live_wikipedia_full_articles" if corpus_mode == "cleaned_body" else "live_wikipedia_rendered_articles"
 
     for lang in LANGUAGES:
@@ -2128,6 +2176,7 @@ def build_data(
             vocab_size=vocab_size,
             compare_baselines=compare_baselines,
             constrained_config_names=constrained_config_names,
+            score_metric=score_metric,
         )
 
     token_freq_full: Counter[str] = collections.Counter()
@@ -2138,7 +2187,7 @@ def build_data(
     per_language: List[Dict[str, object]] = []
     for lang in LANGUAGES:
         code = str(lang["code"])
-        stats = language_stats(lang, corpus[code], model, source_status[code])
+        stats = language_stats(lang, corpus[code], model, source_status[code], score_metric)
         stats["corpus_sha256"] = sha256_text(corpus[code])
         stats["initial_unit_mode"] = INITIAL_UNITS
         per_language.append(stats)
@@ -2200,11 +2249,12 @@ def build_data(
                 for l in LANGUAGES
             ],
             "initial_units": "Unicode grapheme/akshara-like clusters, not raw Unicode codepoints",
-            "training_weighting": "Default adaptive minimax BPE: merges first reduce English X to <= 1.2. English is then excluded from merge scoring and the current highest-fertility Indian language receives the next merge priority. No text is deleted or sampled for the submitted score.",
-            "optimization_strategy": "grapheme-cluster BPE + integer-ID word-frequency training + English-lock adaptive minimax merge selection",
+            "training_weighting": "Adaptive minimax BPE: Stage 1 reduces English X to <= 1.2. Stage 2 repeatedly gives merge priority to the current global maximum X, including English whenever it becomes the maximum. No text is deleted or sampled for the submitted score.",
+            "optimization_strategy": "grapheme-cluster BPE + integer-ID word-frequency training + English-lock/global-maximum minimax merge selection",
             "training_and_evaluation": "The tokenizer is trained and evaluated on the complete rendered Wikipedia article corpus for all four languages. No held-out corpus is created or retained.",
             "vocab_budget": f"{vocab_size} total tokens including {len(SPECIAL_TOKENS)} special tokens",
-            "ratio_definition": "X = total BPE tokens after grapheme-cluster BPE encoding of the full cleaned article / whitespace word units in the same full cleaned article",
+            "ratio_definition": "X = total BPE tokens after grapheme-cluster BPE encoding of the full article / " + ("faithful units (Unicode letter/mark/number runs plus visible punctuation/symbol characters)" if score_metric == "faithful_unit" else "whitespace word units") + " in the same full article",
+            "score_unit_metric": score_metric,
             "score_formula": "1000 / (max(X1..X4) - min(X1..X4))",
         },
         "summary": {
@@ -2258,6 +2308,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--train-fraction", type=float, default=0.80, help="Fraction of each article used to train raw baseline BPE before held-out evaluation")
     parser.add_argument("--optimizer", choices=["adaptive_minimax", "sentence_stage", "constrained_greedy", "quota_search"], default="adaptive_minimax", help="Tokenizer optimization strategy")
     parser.add_argument("--compare-baselines", action="store_true", help="Also train constrained-greedy and quota-search baselines; select the valid model with the lowest maximum X.")
+    parser.add_argument("--score-metric", choices=["whitespace_word", "faithful_unit"], default="whitespace_word", help="Unit denominator for optimization and reported X.")
     parser.add_argument("--reuse-corpus-dir", type=Path, help="Read the four existing cleaned corpus files instead of fetching Wikipedia")
     parser.add_argument("--corpus-mode", choices=["cleaned_body", "rendered_article"], default="cleaned_body", help="cleaned_body reproduces the prior corpus; rendered_article keeps visible article text including captions, notes, references, and footer sections")
     parser.add_argument("--constrained-configs", help="Comma-separated constrained-greedy configuration names; use to run a named historical configuration reproducibly")
@@ -2266,7 +2317,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     constrained_config_names = [name.strip() for name in args.constrained_configs.split(",") if name.strip()] if args.constrained_configs else None
-    metrics = build_data(Path(args.out), vocab_size=args.vocab_size, force_fallback=args.force_fallback, strict_live=args.strict_live, train_fraction=args.train_fraction, optimizer=args.optimizer, compare_baselines=args.compare_baselines, reuse_corpus_dir=args.reuse_corpus_dir, corpus_mode=args.corpus_mode, constrained_config_names=constrained_config_names, stage1_tokenizer=args.stage1_tokenizer, retained_stage1_merges=args.retained_stage1_merges)
+    metrics = build_data(Path(args.out), vocab_size=args.vocab_size, force_fallback=args.force_fallback, strict_live=args.strict_live, train_fraction=args.train_fraction, optimizer=args.optimizer, compare_baselines=args.compare_baselines, reuse_corpus_dir=args.reuse_corpus_dir, corpus_mode=args.corpus_mode, constrained_config_names=constrained_config_names, stage1_tokenizer=args.stage1_tokenizer, retained_stage1_merges=args.retained_stage1_merges, score_metric=args.score_metric)
     print(json.dumps(metrics["summary"], ensure_ascii=False, indent=2))
     return 0
 
