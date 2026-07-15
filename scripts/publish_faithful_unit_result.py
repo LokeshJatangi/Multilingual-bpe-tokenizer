@@ -35,6 +35,7 @@ def main() -> int:
             "wiki_title": title,
             "source_url": url,
             "bpe_tokens": result["tokens"],
+            "unique_vocab_tokens_used": result["unique_vocab_tokens_used"],
             "faithful_units": result["faithful_units"],
             "fertility_x": result["ratio"],
         })
@@ -50,7 +51,7 @@ def main() -> int:
             "corpus_extraction": "For each Wikipedia page, request https://{lang}.wikipedia.org/api/rest_v1/page/html/{title}; parse the body with BeautifulSoup; remove only script, style, and meta elements; retain category links as visible Category: text; convert relative links to absolute Wikipedia URLs; convert retained HTML with markdownify; normalize non-breaking spaces, trailing whitespace, and runs of four or more newlines. The resulting faithful Markdown is the exact .txt training and evaluation input.",
             "training": "Standard shared Hugging Face BPE over the complete four faithful-Markdown corpora. Training repeats complete corpora only to set the selected allocation weights: English 1, Hindi 1, Telugu 2, Kannada 3. Vocabulary is exactly 10,000 entries, including <pad>, <unk>, <bos>, and <eos>. No text is removed for scoring.",
             "ratio_definition": "fertility X = BPE token count / faithful units. A faithful unit is one contiguous Unicode letter/mark/number run or one visible non-whitespace punctuation/symbol character.",
-            "score_formula": "raw score = 1000 / (max(X) - min(X)); reference Hindi penalty = exp(max(0, Hindi X / 1.2 - 1)).",
+            "score_formula": "raw score = 1000 / (max(X) - min(X)); English penalty = exp(max(0, English X / 1.2 - 1)).",
         },
         "summary": {
             "actual_vocab_size": metrics["actual_vocab_size"],
@@ -60,7 +61,7 @@ def main() -> int:
             "min_x": min(row["fertility_x"] for row in rows),
             "delta_x": evaluation["spread"],
             "raw_score": evaluation["raw_score"],
-            "hindi_penalty": evaluation["hindi_exp1_penalty_factor"],
+            "english_penalty": evaluation["english_exp1_penalty_factor"],
             "score": evaluation["score"],
         },
         "per_language": rows,

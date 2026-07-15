@@ -208,6 +208,38 @@ input, select {
   padding: 12px 14px;
   outline: none;
 }
+textarea {
+  width: 100%;
+  resize: vertical;
+  color: var(--text);
+  background: rgba(255,255,255,0.07);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 14px;
+  outline: none;
+  font: 15px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+textarea:focus { border-color: rgba(81,199,240,0.75); }
+.live-stats { margin: 12px 0 8px; }
+.live-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 5px;
+  min-height: 52px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(0,0,0,0.16);
+}
+.live-token {
+  color: #07111f;
+  background: var(--token-color);
+  border-radius: 5px;
+  padding: 4px 6px;
+  font: 700 13px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+}
 input:focus, select:focus { border-color: rgba(81,199,240,0.75); }
 .vocab-table {
   max-height: 620px;

@@ -10,7 +10,7 @@
     "corpus_extraction": "For each Wikipedia page, request https://{lang}.wikipedia.org/api/rest_v1/page/html/{title}; parse the body with BeautifulSoup; remove only script, style, and meta elements; retain category links as visible Category: text; convert relative links to absolute Wikipedia URLs; convert retained HTML with markdownify; normalize non-breaking spaces, trailing whitespace, and runs of four or more newlines. The resulting faithful Markdown is the exact .txt training and evaluation input.",
     "training": "Standard shared Hugging Face BPE over the complete four faithful-Markdown corpora. Training repeats complete corpora only to set the selected allocation weights: English 1, Hindi 1, Telugu 2, Kannada 3. Vocabulary is exactly 10,000 entries, including <pad>, <unk>, <bos>, and <eos>. No text is removed for scoring.",
     "ratio_definition": "fertility X = BPE token count / faithful units. A faithful unit is one contiguous Unicode letter/mark/number run or one visible non-whitespace punctuation/symbol character.",
-    "score_formula": "raw score = 1000 / (max(X) - min(X)); reference Hindi penalty = exp(max(0, Hindi X / 1.2 - 1))."
+    "score_formula": "raw score = 1000 / (max(X) - min(X)); English penalty = exp(max(0, English X / 1.2 - 1))."
   },
   "summary": {
     "actual_vocab_size": 10000,
@@ -30,7 +30,7 @@
     "min_x": 0.6154524413093795,
     "delta_x": 0.02423338582764112,
     "raw_score": 41265.38516377594,
-    "hindi_penalty": 1.0,
+    "english_penalty": 1.0,
     "score": 41265.38516377594
   },
   "per_language": [
@@ -40,6 +40,7 @@
       "wiki_title": "India",
       "source_url": "https://en.wikipedia.org/wiki/India",
       "bpe_tokens": 115497,
+      "unique_vocab_tokens_used": 5080,
       "faithful_units": 186367,
       "fertility_x": 0.6197288146506624
     },
@@ -49,6 +50,7 @@
       "wiki_title": "भारत",
       "source_url": "https://hi.wikipedia.org/wiki/भारत",
       "bpe_tokens": 56522,
+      "unique_vocab_tokens_used": 4096,
       "faithful_units": 88359,
       "fertility_x": 0.6396858271370206
     },
@@ -58,6 +60,7 @@
       "wiki_title": "భారతదేశం",
       "source_url": "https://te.wikipedia.org/wiki/భారతదేశం",
       "bpe_tokens": 22336,
+      "unique_vocab_tokens_used": 3225,
       "faithful_units": 36292,
       "fertility_x": 0.6154524413093795
     },
@@ -67,6 +70,7 @@
       "wiki_title": "ಭಾರತ",
       "source_url": "https://kn.wikipedia.org/wiki/ಭಾರತ",
       "bpe_tokens": 7584,
+      "unique_vocab_tokens_used": 2004,
       "faithful_units": 12293,
       "fertility_x": 0.6169364679085658
     }

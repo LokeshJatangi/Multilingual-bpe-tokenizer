@@ -20,6 +20,18 @@
     <section id="warning" class="warning hidden"></section>
     <section id="summaryCards" class="grid four"></section>
 
+    <section class="panel method">
+      <h2>Grader report</h2>
+      <div id="auditReport"><p>Loading the published tokenizer report…</p></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><div><h2>Live BPE widget</h2><p>Type or paste text to inspect the exact published BPE segmentation. Every emitted token receives a stable color, like a tiktoken token viewer.</p></div></div>
+      <textarea id="tokenizerInput" rows="5" spellcheck="false">India is a multilingual country.</textarea>
+      <div id="liveTokenStats" class="mini live-stats">Loading tokenizer…</div>
+      <div id="liveTokens" class="live-tokens" aria-live="polite"></div>
+    </section>
+
     <section class="panel">
       <div class="panel-head"><div><h2>Exact tokenizer and live inspector</h2><p>This is a standard Hugging Face BPE tokenizer JSON, not a custom format. Its model vocabulary and merge rules are sufficient for standard `tokenizers` encoders; no custom encoder is required.</p></div>
         <div class="actions"><a href="data/tokenizer.json" download>Download tokenizer.json</a><a href="data/metrics.json" download>Download result details</a><a href="data/evaluation.json" download>Download validation</a><a href="data/training_code.py" target="_blank">Training code</a><a href="data/evaluation_code.py" target="_blank">Evaluation code</a></div>

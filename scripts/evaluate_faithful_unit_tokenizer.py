@@ -40,7 +40,12 @@ def main() -> int:
         if decoded != text:
             failures.append(f"{code}.txt: {mismatch_detail(text, decoded)}")
         units = faithful_unit_count(text)
-        rows[code] = {"tokens": len(encoded.ids), "faithful_units": units, "ratio": len(encoded.ids) / units}
+        rows[code] = {
+            "tokens": len(encoded.ids),
+            "unique_vocab_tokens_used": len(set(encoded.ids)),
+            "faithful_units": units,
+            "ratio": len(encoded.ids) / units,
+        }
 
     sample_encoded = tokenizer.encode(ROUND_TRIP_SAMPLE, add_special_tokens=False)
     sample_decoded = tokenizer.decode(sample_encoded.ids, skip_special_tokens=False)
@@ -50,7 +55,7 @@ def main() -> int:
     ratios = [float(row["ratio"]) for row in rows.values()]
     spread = max(ratios) - min(ratios)
     raw_score = 1000 / spread if spread else None
-    hindi_penalty = math.exp(max(0.0, float(rows["hi"]["ratio"]) / 1.2 - 1.0))
+    english_penalty = math.exp(max(0.0, float(rows["en"]["ratio"]) / 1.2 - 1.0))
     valid = not failures
     result = {
         "score_metric": "faithful_unit",
@@ -59,8 +64,8 @@ def main() -> int:
         "rows": rows,
         "spread": spread,
         "raw_score": raw_score,
-        "hindi_exp1_penalty_factor": hindi_penalty,
-        "score": (raw_score / hindi_penalty) if valid and raw_score is not None else 0,
+        "english_exp1_penalty_factor": english_penalty,
+        "score": (raw_score / english_penalty) if valid and raw_score is not None else 0,
         "failure_detail": None if valid else "; ".join(failures),
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)

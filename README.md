@@ -1,110 +1,95 @@
-# India Wikipedia BPE Tokenizer Widget — Constrained Greedy v4 int-dict
+# India Wikipedia faithful-unit BPE tokenizer
 
-[ Work in Progress ] 
+Live report: [india-bpe-adaptive-widget.netlify.app](https://india-bpe-adaptive-widget.netlify.app)
 
-This is the optimized implementation of the India Wikipedia tokenizer-fertility widget.
+This repository publishes a shared 10,000-entry BPE tokenizer for the English,
+Hindi, Telugu, and Kannada Wikipedia articles for India. The published widget
+includes a live, colorized BPE inspector, the exact tokenizer download, training
+and evaluation code, corpus-extraction method, and all score inputs.
 
-## What this version adds
+## Accepted published result
 
-This version keeps the same external tokenizer format and scoring logic, but the BPE training backend is faster and more memory-efficient:
+The accepted artifact is
+`experiments/faithful-unit-search/valid_01_te2_kn3/tokenizer.json`, published
+to `public/data/tokenizer.json`.
 
-- Each language corpus is deduplicated into a word-frequency dictionary: `unique whitespace word -> count`.
-- Each word is represented internally as a tuple of integer symbol IDs: `tuple[int, ...]`, not `tuple[str, ...]`.
-- BPE pairs are represented as integer pairs: `tuple[int, int]`.
-- Merge rules and vocabulary are still exported as readable string tokens in `public/data/tokenizer.json`.
+- Vocabulary: exactly 10,000 entries, including `<pad>`, `<unk>`, `<bos>`, and
+  `<eos>`.
+- Training weights: `en=1, hi=1, te=2, kn=3`.
+- Score metric: BPE tokens / faithful units.
+- Raw score: `1000 / (max(X) - min(X)) = 41,265.39`.
+- Penalty: `exp(max(0, English X / 1.2 - 1))`. English X is below 1.2 in the
+  accepted result, so the penalty is `1.0` and the final score is `41,265.39`.
+- Validation: exact `decode(encode(text))` round trip passes for all four full
+  corpus files and `https://hi.wikipedia.org/wiki/भारत#cite_ref-1`.
 
-The tokenizer design remains:
+| Language | BPE tokens | Faithful units | Fertility X | Unique shared-vocab entries used |
+| --- | ---: | ---: | ---: | ---: |
+| English | 115,497 | 186,367 | 0.619729 | 5,080 |
+| Hindi | 56,522 | 88,359 | 0.639686 | 4,096 |
+| Telugu | 22,336 | 36,292 | 0.615452 | 3,225 |
+| Kannada | 7,584 | 12,293 | 0.616936 | 2,004 |
 
-- English, Hindi, Telugu, Kannada Wikipedia India pages.
-- One shared 10,000-token BPE vocabulary including 4 special tokens.
-- Grapheme / akshara-like initial units.
-- Objective-guided constrained greedy merge selection.
-- English constraint: `English X <= 1.2`.
-- Score: `1000 / (max(X1..X4) - min(X1..X4))`.
+The last column is not a per-language allocation of the 10,000 entries: the
+vocabulary is shared, so tokens may be used by more than one language.
 
-## Run locally
+## Corpus and method
 
-From this folder:
+The exact process is documented in [Notes- result.md](Notes-%20result.md).
+For each language, the process requests the Wikipedia REST HTML page, retains
+visible article content, removes only script/style/meta elements, preserves
+visible category text, converts relative links to absolute Wikipedia URLs,
+converts the retained HTML to Markdown, and normalizes non-breaking spaces,
+trailing whitespace, and runs of four or more newlines. The resulting
+faithful-Markdown text is used unchanged for both training and evaluation.
 
-```bash
-python scripts/build_data.py --out public/data --optimizer adaptive_minimax
-python scripts/compare_tokenizers.py
-python -m http.server 5173 --directory public
-```
+A faithful unit is one contiguous Unicode letter/mark/number run, or one visible
+non-whitespace punctuation/symbol character. The tokenizer is trained on the
+complete corpus for every language. Weighting repeats a complete language corpus
+only during training; each full corpus is evaluated exactly once.
 
-## Compare tokenizers
+The search was sequential: after each run, the next whole-corpus weights were
+chosen from the observed highest and lowest fertility values. The final
+normalization-free tokenizer was selected because it passes exact round-trip
+validation; earlier NFKC-normalized candidates are not valid final results.
 
-After building the cleaned corpus, compare the custom BPE tokenizer with the workspace-level
-Llama and Gemma tokenizer JSON files plus tiktoken's `o200k_base` encoding:
+## Reproduce the final publication
+
+Install dependencies and regenerate the evaluation for the frozen accepted
+tokenizer and corpus:
 
 ```bash
 pip install -r requirements.txt
-python scripts/compare_tokenizers.py
+python scripts/evaluate_faithful_unit_tokenizer.py \
+  --tokenizer experiments/faithful-unit-search/valid_01_te2_kn3/tokenizer.json \
+  --corpus-dir experiments/2aa5dbf6-corpus-txt-only \
+  --out experiments/faithful-unit-search/valid_01_te2_kn3/evaluation.json
+python scripts/publish_faithful_unit_result.py
+python -m http.server 5173 --directory public
 ```
 
-The utility writes `public/data/tokenizer-comparison/comparison.json` and
-`public/data/tokenizer-comparison/comparison.csv`. Each language/tokenizer row includes full-page
-token count, fertility (`tokens / whitespace word units`), and explicit UNK reporting where the
-tokenizer supports an UNK token. Llama BOS/EOS post-processing is excluded from the page count.
+Open `http://localhost:5173/`. The report lets a grader search the vocabulary,
+paste text into the live colorized BPE viewer, and download the exact tokenizer,
+metrics, training code, and evaluation code.
 
-## Adaptive Optimizer
+## Deploy
 
-The default `adaptive_minimax` strategy first applies shared BPE merges until English reaches
-`X <= 1.2`. It then stops scoring merges for English and repeatedly targets the currently
-highest-fertility language among Hindi, Telugu, and Kannada. This lets allocation move between
-Hindi and Telugu as their fertility changes. To train and compare the adaptive, legacy
-constrained-greedy, and quota-search baselines, add `--compare-baselines`; the eligible model
-with the lowest maximum fertility is selected.
+Netlify publishes `public/` and uses this build command:
 
-To rebuild from the checked-in cleaned pages without fetching Wikipedia again:
+```text
+python3 scripts/publish_faithful_unit_result.py
+```
+
+For a manual production deploy after publishing artifacts locally:
 
 ```bash
-python scripts/build_data.py --out public/data --reuse-corpus-dir public/data/corpus
-python scripts/compare_tokenizers.py
+npx --yes netlify-cli@17.37.0 deploy --prod --dir public
 ```
 
-Open:
+## Experimental v4 trainer
 
-```text
-http://localhost:5173/
-```
-
-Tokenizer JSON download URL locally:
-
-```text
-http://localhost:5173/data/tokenizer.json
-```
-
-## Manual Netlify deploy
-
-1. Run the build script locally:
-
-```bash
-python scripts/build_data.py --out public/data
-```
-
-2. Upload the entire `public` folder to Netlify.
-
-Your final submission links will be:
-
-```text
-Widget URL:
-https://YOUR-SITE.netlify.app/
-
-Tokenizer.json download URL:
-https://YOUR-SITE.netlify.app/data/tokenizer.json
-```
-
-## GitHub + Netlify deploy
-
-Build command:
-
-```text
-python3 scripts/build_data.py --out public/data
-```
-
-Publish directory:
-
-```text
-public
-```
+`scripts/build_data.py` contains the repository's faster integer-ID,
+objective-guided trainer and remains available for separate cleaned- or
+rendered-corpus experiments. Do not use it to overwrite `public/data/` unless
+you also intend to replace the accepted faithful-unit artifact; those corpus
+modes and scoring results are intentionally kept separate.
